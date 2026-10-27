@@ -28,6 +28,11 @@ public sealed class FI : IPokerAgent, IHandObserver
     private const int MinMuestrasFold = 3;
     private const bool FarolEnRiver = true;
 
+    // Parametros de estrategia ajustados con el laboratorio (comparaciones pareadas en miles de mesas).
+    private const double AjusteApertura = 0.0;      // desplaza el umbral de apertura preflop
+    private const double PisoUmbralRaise = 0.50;    // equidad minima para apostar/subir por valor postflop
+    private const int ManoInicioRectaFinal = 16;    // desde que mano se activa el control de supervivencia Top-3
+
     // Instancia propia de generador pseudoaleatorio (sin estado compartido entre instancias).
     private readonly Random _rng = new Random(20261016);
     private string _miNombre = "FI";
@@ -415,7 +420,7 @@ public sealed class FI : IPokerAgent, IHandObserver
 
         // Umbral de apertura por posicion en 6-Max (prohibido open-limp: si abrimos el bote, abrimos con RAISE)
         // PosicionNorm va de 0.0 (UTG/SB temprano) a 1.0 (Button)
-        double umbralApertura = 0.59 - 0.16 * ctx.PosicionNorm;
+        double umbralApertura = 0.59 + AjusteApertura - 0.16 * ctx.PosicionNorm;
 
         // Ajuste por tendencia de abandono de la mesa (robo de ciegas mas amplio si la mesa es cerrada)
         if (foldRateMesa > 0.45 && ctx.PosicionNorm >= 0.60)
@@ -523,7 +528,7 @@ public sealed class FI : IPokerAgent, IHandObserver
         double equidadMediaNeutral = 1.0 / (rivales + 1.0);
 
         // Umbral base para apostar/subir por valor o semi-bluff
-        double umbralRaise = Math.Max(0.50, equidadMediaNeutral + 0.14);
+        double umbralRaise = Math.Max(PisoUmbralRaise, equidadMediaNeutral + 0.14);
 
         // Ajuste contra Calling Stations: exigir valor real solido, cero faroles puros
         if (vpipAgresor > 0.45 && agresionAgresor < 0.28)
@@ -1197,8 +1202,8 @@ public sealed class FI : IPokerAgent, IHandObserver
         ctx.MargenSobreBurbujaBb = (totalMiStackEfectivo - stackCorteEliminacion) / bb;
         ctx.ProgresoMesa = Clamp01(o.HandNumber / 30.0);
 
-        // Recta final de la mesa (Manos 22..30): proteger clasificacion Top-3 y regla de desempate StackHistory
-        bool rectaFinal = o.HandNumber >= 22;
+        // Recta final de la mesa (desde ManoInicioRectaFinal hasta la 30): proteger clasificacion Top-3 y regla de desempate StackHistory
+        bool rectaFinal = o.HandNumber >= ManoInicioRectaFinal;
         ctx.EnZonaSeguraFinal = rectaFinal
             && ctx.MiPuestoActual <= ctx.CuposClasificacion
             && ctx.MargenSobreBurbujaBb >= 12.0;
