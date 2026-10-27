@@ -21,6 +21,7 @@ public sealed class FI : IPokerAgent, IHandObserver
     private const int PresupuestoMaximoMs = 220;
     private const int MaxSimulaciones = 14000;
     private const int MinSimulaciones = 280;
+    private const int IntentosRechazo = 6;
 
     // Instancia propia de generador pseudoaleatorio (sin estado compartido entre instancias).
     private readonly Random _rng = new Random(20261016);
@@ -33,7 +34,9 @@ public sealed class FI : IPokerAgent, IHandObserver
     private readonly bool[] _cartasUsadas = new bool[Card.DeckSize];
     private readonly int[] _mazoDisponible = new int[Card.DeckSize];
     private readonly Card[] _boardSimulado = new Card[5];
-    private readonly double[] _selectividadActivos = new double[10];
+    private readonly LecturaRival[] _lecturasActivos = new LecturaRival[10];
+    private int _numLecturas;
+
 
     // =================================================================================================
     // TABLA ISOMORFICA PREFLOP 13x13 (static readonly permitido por las reglas del torneo)
@@ -58,6 +61,10 @@ public sealed class FI : IPokerAgent, IHandObserver
         0.40, 0.42, 0.44, 0.46, 0.49, 0.52, 0.56, 0.62, 0.70, 0.75, 0.79, 0.95, 0.93, // K
         0.51, 0.53, 0.55, 0.58, 0.57, 0.60, 0.64, 0.68, 0.76, 0.80, 0.84, 0.89, 0.99  // A
     };
+
+    // Percentil (top-x% de las 1326 combinaciones) de cada una de las 169 clases de MatrizPreflop169.
+    // Declarado despues de la matriz (los inicializadores static se ejecutan en orden textual) y nunca se modifica.
+    private static readonly double[] PercentilPreflop169 = CalcularPercentilesPreflop();
 
     // =================================================================================================
     // PESOS DE LA RED DE VALOR MLP (16 -> 12 -> 3) ENTRENADOS OFFLINE CON DOUBLE Q-LEARNING + TD(LAMBDA)
@@ -137,11 +144,47 @@ public sealed class FI : IPokerAgent, IHandObserver
         public int ApuestasSubidas;
         public int FoldsObservados;
 
+        // Contadores del modelo de rangos ("Playing the Player", Paterson & Sanders 2025):
+        public int PfrConteo;                // manos en que subio preflop (excluye ciegas)
+        public int EnfrentoApuestaPostflop;  // veces que actuo postflop teniendo una apuesta por pagar
+        public int FoldAnteApuestaPostflop;  // ... y se retiro
+        public int ShowdownsTrasAgresion;    // showdowns tras haber apostado/subido postflop
+        public int FuerteTrasAgresion;       // ... mostrando doble pareja o mejor
+        public int FarolTrasAgresion;        // ... mostrando carta alta (farol)
+
         // Priors bayesianos calibrados al equilibrio medio de 6-Max Limit Hold'em:
         // VPIP base = 28%, Agresion base = 32%, FoldRate base = 38%.
         public double Vpip => (VpipConteo + 1.68) / (ManosObservadas + 6.0);
         public double Agresion => (ApuestasSubidas + 2.56) / (AccionesTotales + 8.0);
         public double TasaFold => (FoldsObservados + 2.28) / (AccionesTotales + 6.0);
+
+        // PFR base = 15%, Fold ante apuesta postflop base = 40%.
+        public double Pfr => (PfrConteo + 0.9) / (ManosObservadas + 6.0);
+        public double FoldAnteApuesta => (FoldAnteApuestaPostflop + 1.6) / (EnfrentoApuestaPostflop + 4.0);
+        // Honestidad: probabilidad de que su agresion postflop sea doble pareja o mejor (prior 50%).
+        public double Honestidad => (FuerteTrasAgresion + 1.0) / (ShowdownsTrasAgresion + 2.0);
+        // Tasa de farol observada en showdown (prior 15%).
+        public double TasaFarol => (FarolTrasAgresion + 0.45) / (ShowdownsTrasAgresion + 3.0);
+        public bool EsCallingStation => EnfrentoApuestaPostflop >= 4 && FoldAnteApuesta < 0.18 && Agresion < 0.25;
+    }
+
+    /// <summary>
+    /// Value Object (DDD): lectura de un rival activo en la mano actual (perfil + acciones de esta mano).
+    /// Alimenta el muestreo ponderado del Monte Carlo ("Chance I'm Beat" condicionado a sus acciones).
+    /// </summary>
+    private struct LecturaRival
+    {
+        public double Vpip;
+        public double Pfr;
+        public double Agresion;
+        public double Honestidad;
+        public double TasaFarol;
+        public double FoldAnteApuesta;
+        public bool EsStation;
+        public bool PusoFichasPreflop;
+        public bool SubioPreflop;
+        public int AgresionesPostflop;
+        public int PagosPostflop;
     }
 
     /// <summary>
@@ -257,6 +300,13 @@ public sealed class FI : IPokerAgent, IHandObserver
 
             int numAsientos = s.PlayerNames.Count;
             bool[] pusoVoluntarioPreflop = new bool[numAsientos];
+            bool[] subioPreflop = new bool[numAsientos];
+            bool[] agredioPostflop = new bool[numAsientos];
+
+            // Nivel de apuestas por calle para saber si cada accion postflop enfrentaba una apuesta
+            int[] nivelVisto = new int[numAsientos];
+            Street calleActual = Street.Preflop;
+            int nivelCalle = 0;
 
             if (s.Actions != null)
             {
@@ -264,7 +314,21 @@ public sealed class FI : IPokerAgent, IHandObserver
                 {
                     ActionRecord a = s.Actions[i];
                     int seat = a.Seat;
-                    if (seat < 0 || seat >= numAsientos || seat == s.MySeat) continue;
+                    if (seat < 0 || seat >= numAsientos) continue;
+
+                    if (a.Street != calleActual)
+                    {
+                        calleActual = a.Street;
+                        nivelCalle = 0;
+                        for (int k = 0; k < numAsientos; k++) nivelVisto[k] = 0;
+                    }
+
+                    bool agresiva = a.Kind == ActionKind.Bet || a.Kind == ActionKind.Raise;
+                    bool enfrentabaApuesta = nivelCalle > nivelVisto[seat];
+                    if (agresiva) nivelCalle++;
+                    nivelVisto[seat] = nivelCalle;
+
+                    if (seat == s.MySeat) continue;
                     if (a.Kind == ActionKind.SmallBlind || a.Kind == ActionKind.BigBlind) continue;
 
                     string nombreActor = s.PlayerNames[seat];
@@ -272,7 +336,7 @@ public sealed class FI : IPokerAgent, IHandObserver
                     PerfilRival pActor = ObtenerOCrearPerfil(nombreActor);
 
                     pActor.AccionesTotales++;
-                    if (a.Kind == ActionKind.Bet || a.Kind == ActionKind.Raise)
+                    if (agresiva)
                     {
                         pActor.ApuestasSubidas++;
                     }
@@ -281,9 +345,19 @@ public sealed class FI : IPokerAgent, IHandObserver
                         pActor.FoldsObservados++;
                     }
 
-                    if (a.Street == Street.Preflop && (a.Kind == ActionKind.Call || a.Kind == ActionKind.Bet || a.Kind == ActionKind.Raise))
+                    if (a.Street == Street.Preflop)
                     {
-                        pusoVoluntarioPreflop[seat] = true;
+                        if (a.Kind == ActionKind.Call || agresiva) pusoVoluntarioPreflop[seat] = true;
+                        if (agresiva) subioPreflop[seat] = true;
+                    }
+                    else
+                    {
+                        if (agresiva) agredioPostflop[seat] = true;
+                        if (enfrentabaApuesta)
+                        {
+                            pActor.EnfrentoApuestaPostflop++;
+                            if (a.Kind == ActionKind.Fold) pActor.FoldAnteApuestaPostflop++;
+                        }
                     }
                 }
             }
@@ -294,10 +368,21 @@ public sealed class FI : IPokerAgent, IHandObserver
 
                 string nombre = s.PlayerNames[seat];
                 if (string.IsNullOrEmpty(nombre)) continue;
+                if (s.StacksBefore != null && seat < s.StacksBefore.Count && s.StacksBefore[seat] == 0) continue;
 
                 PerfilRival p = ObtenerOCrearPerfil(nombre);
                 p.ManosObservadas++;
                 if (pusoVoluntarioPreflop[seat]) p.VpipConteo++;
+                if (subioPreflop[seat]) p.PfrConteo++;
+
+                // Aprendizaje por prediccion en showdown: la agresion postflop del rival era valor o farol
+                if (agredioPostflop[seat] && s.CardsOf(seat) != null)
+                {
+                    HandCategory cat = HandEvaluator.GetCategory(s.HandValues[seat]);
+                    p.ShowdownsTrasAgresion++;
+                    if (cat >= HandCategory.TwoPair) p.FuerteTrasAgresion++;
+                    else if (cat == HandCategory.HighCard) p.FarolTrasAgresion++;
+                }
             }
         }
         catch
@@ -551,8 +636,8 @@ public sealed class FI : IPokerAgent, IHandObserver
             }
         }
 
-        // Construir umbrales de selectividad del Belief State para cada rival activo
-        ConstruirSelectividadRivalesActivos(o, rivales);
+        // Construir la lectura (perfil + acciones de esta mano) de cada rival activo
+        ConstruirLecturasRivalesActivos(o, rivales);
 
         int faltanBoard = 5 - cartasBoard;
         int cartasNecesarias = faltanBoard + 2 * rivales;
@@ -594,12 +679,12 @@ public sealed class FI : IPokerAgent, IHandObserver
 
             for (int r = 0; r < rivales; r++)
             {
-                double umbralCreencia = _selectividadActivos[r];
                 Card rc0 = default;
                 Card rc1 = default;
 
-                // Muestreo con rechazo ligero de 2 intentos guiado por el Estado de Creencia del rival
-                for (int intento = 0; intento < 2; intento++)
+                // Muestreo por rechazo guiado por el Estado de Creencia: cada mano candidata se acepta con
+                // probabilidad igual a su peso bajo el rango del rival (perfil + acciones de esta mano).
+                for (int intento = 0; intento < IntentosRechazo; intento++)
                 {
                     if (cursorMazo + 1 >= disponibles) break;
                     int idx0 = cursorMazo + _rng.Next(disponibles - cursorMazo);
@@ -615,16 +700,13 @@ public sealed class FI : IPokerAgent, IHandObserver
                     rc0 = new Card(c0Val);
                     rc1 = new Card(c1Val);
 
-                    if (umbralCreencia <= 0.22 || EvaluarFuerzaPreflopIsomorfica(rc0, rc1) >= umbralCreencia || _rng.NextDouble() < 0.25)
+                    if (r >= _numLecturas || intento == IntentosRechazo - 1
+                        || _rng.NextDouble() < PesoEnRangoRival(ref _lecturasActivos[r], rc0, rc1, o.Board, cartasBoard))
                     {
-                        cursorMazo += 2;
                         break;
                     }
-                    if (intento == 1)
-                    {
-                        cursorMazo += 2;
-                    }
                 }
+                cursorMazo += 2;
 
                 int valorRival = HandEvaluator.Evaluate(rc0, rc1, _boardSimulado);
                 if (valorRival > valorMio)
@@ -648,36 +730,213 @@ public sealed class FI : IPokerAgent, IHandObserver
         return simulaciones == 0 ? 0.5 : puntosAcumulados / simulaciones;
     }
 
-    private void ConstruirSelectividadRivalesActivos(PlayerObservation o, int rivalesEsperados)
+    private void ConstruirLecturasRivalesActivos(PlayerObservation o, int rivalesEsperados)
     {
         int idx = 0;
         if (o.Players != null)
         {
-            for (int i = 0; i < o.Players.Count && idx < _selectividadActivos.Length; i++)
+            for (int i = 0; i < o.Players.Count && idx < _lecturasActivos.Length; i++)
             {
                 PublicPlayerState ps = o.Players[i];
                 if (ps == null || ps.Seat == o.Seat || !ps.IsActive) continue;
 
-                double selectividad = 0.24; // Base neutral
+                LecturaRival l = new LecturaRival
+                {
+                    Vpip = 0.28, Pfr = 0.15, Agresion = 0.32, Honestidad = 0.5, TasaFarol = 0.15, FoldAnteApuesta = 0.40
+                };
                 if (!string.IsNullOrEmpty(ps.Name) && _perfiles.TryGetValue(ps.Name, out PerfilRival perf))
                 {
-                    // Cuanto menor es el VPIP del rival, mayor es el umbral minimo de las cartas en su Belief State
-                    selectividad = Clamp(0.55 - 0.65 * perf.Vpip, 0.16, 0.52);
+                    l.Vpip = perf.Vpip;
+                    l.Pfr = perf.Pfr;
+                    l.Agresion = perf.Agresion;
+                    l.Honestidad = perf.Honestidad;
+                    l.TasaFarol = perf.TasaFarol;
+                    l.FoldAnteApuesta = perf.FoldAnteApuesta;
+                    l.EsStation = perf.EsCallingStation;
                 }
 
-                // Si el rival ha apostado más que la ciega en esta mano, estrechamos su rango creido
-                if (ps.CommittedThisHand > o.BigBlind * 2)
+                // Acciones de este rival en la mano actual (historial publico)
+                if (o.ActionHistory != null)
                 {
-                    selectividad = Math.Min(0.62, selectividad + 0.08);
+                    for (int k = 0; k < o.ActionHistory.Count; k++)
+                    {
+                        ActionRecord a = o.ActionHistory[k];
+                        if (a.Seat != ps.Seat) continue;
+                        bool agresiva = a.Kind == ActionKind.Bet || a.Kind == ActionKind.Raise;
+                        if (a.Street == Street.Preflop)
+                        {
+                            if (a.Kind == ActionKind.Call || agresiva) l.PusoFichasPreflop = true;
+                            if (agresiva) l.SubioPreflop = true;
+                        }
+                        else if (agresiva)
+                        {
+                            l.AgresionesPostflop++;
+                        }
+                        else if (a.Kind == ActionKind.Call)
+                        {
+                            l.PagosPostflop++;
+                        }
+                    }
                 }
 
-                _selectividadActivos[idx++] = selectividad;
+                _lecturasActivos[idx++] = l;
             }
         }
-        while (idx < rivalesEsperados && idx < _selectividadActivos.Length)
+        _numLecturas = Math.Min(idx, rivalesEsperados);
+    }
+
+    /// <summary>
+    /// Peso (0..1) de la mano (c0, c1) dentro del rango que creemos que tiene el rival, dadas sus acciones.
+    /// Preflop: si subio, la mano debe estar en su top-PFR%; si pago, en su top-VPIP%.
+    /// Postflop: cada apuesta/subida exige mano hecha o proyecto, salvo que sea un farolero o maniaco comprobado;
+    /// cada pago descarta parte del aire, salvo que sea una calling station.
+    /// </summary>
+    private static double PesoEnRangoRival(ref LecturaRival l, Card c0, Card c1, IReadOnlyList<Card> board, int cartasBoard)
+    {
+        double peso = 1.0;
+
+        // --- Rango preflop (percentil de la mano en la matriz 169) ---
+        double percentil = PercentilPreflop(c0, c1);
+        if (l.SubioPreflop)
         {
-            _selectividadActivos[idx++] = 0.26;
+            double limite = Clamp(l.Pfr * 1.15, 0.06, 0.60);
+            if (percentil > limite) peso *= 0.12;
         }
+        else if (l.PusoFichasPreflop)
+        {
+            double limite = Clamp(l.Vpip * 1.10, 0.15, 0.95);
+            if (percentil > limite) peso *= 0.25;
+        }
+
+        if (cartasBoard < 3 || (l.AgresionesPostflop == 0 && l.PagosPostflop == 0)) return peso;
+
+        // --- Rango postflop: que tan bien conecta la mano con el tablero visible ---
+        double conexion = ConexionConTablero(c0, c1, board, cartasBoard);
+
+        if (l.AgresionesPostflop > 0 && l.Agresion < 0.60)
+        {
+            // Cuanto mas honesto se ha mostrado en showdown, menos aire y menos parejas debiles creemos.
+            double pisoAire = Clamp(0.10 + 0.9 * l.TasaFarol, 0.08, 0.6);
+            double pesoPareja = Clamp(1.15 - 0.6 * l.Honestidad, 0.45, 1.0);
+            double f = conexion >= 1.0 ? 1.0
+                     : conexion >= 0.7 ? pesoPareja
+                     : conexion >= 0.45 ? 0.55
+                     : pisoAire;
+            peso *= l.AgresionesPostflop >= 2 ? f * f : f;
+        }
+        else if (l.PagosPostflop > 0 && !l.EsStation)
+        {
+            double f = conexion >= 0.45 ? 1.0 : 0.45;
+            peso *= f;
+        }
+        return peso;
+    }
+
+    /// <summary>
+    /// Conexion de una mano con el tablero visible: 1.0 = doble pareja o mejor; 0.7..0.9 = pareja que usa
+    /// una carta propia (mas alta cuanto mejor la pareja); 0.5 = proyecto de color o escalera abierta; 0.2 = aire.
+    /// </summary>
+    private static double ConexionConTablero(Card c0, Card c1, IReadOnlyList<Card> board, int cartasBoard)
+    {
+        int valor = HandEvaluator.Evaluate(c0, c1, board);
+        HandCategory cat = HandEvaluator.GetCategory(valor);
+        if (cat >= HandCategory.TwoPair)
+        {
+            // Descartar dobles parejas / trios que vienen enteros del tablero
+            int parejasBoard = 0;
+            for (int i = 0; i < cartasBoard; i++)
+                for (int j = i + 1; j < cartasBoard; j++)
+                    if (board[i].Rank == board[j].Rank) parejasBoard++;
+            if (parejasBoard == 0 || c0.Rank == c1.Rank || ComparteRango(c0, board, cartasBoard) || ComparteRango(c1, board, cartasBoard)
+                || cat >= HandCategory.Straight)
+            {
+                return 1.0;
+            }
+        }
+
+        int maxBoard = 0;
+        for (int i = 0; i < cartasBoard; i++) if (board[i].Rank > maxBoard) maxBoard = board[i].Rank;
+
+        if (c0.Rank == c1.Rank && c0.Rank > maxBoard) return 0.9; // sobrepareja
+        bool p0 = ComparteRango(c0, board, cartasBoard);
+        bool p1 = ComparteRango(c1, board, cartasBoard);
+        if (p0 || p1)
+        {
+            int rangoPareja = p0 ? c0.Rank : c1.Rank;
+            if (p0 && p1) rangoPareja = Math.Max(c0.Rank, c1.Rank);
+            return rangoPareja == maxBoard ? 0.85 : 0.7;
+        }
+        if (c0.Rank == c1.Rank) return 0.7; // pareja de bolsillo bajo el tablero
+
+        if (cartasBoard < 5)
+        {
+            int mismoPalo0 = 0, mismoPalo1 = 0;
+            for (int i = 0; i < cartasBoard; i++)
+            {
+                if (board[i].Suit == c0.Suit) mismoPalo0++;
+                if (board[i].Suit == c1.Suit) mismoPalo1++;
+            }
+            bool proyectoColor = (c0.Suit == c1.Suit && mismoPalo0 >= 2) || mismoPalo0 >= 3 || mismoPalo1 >= 3;
+            if (proyectoColor || TieneProyectoEscalera(c0, c1, board, cartasBoard)) return 0.5;
+        }
+        return 0.2;
+    }
+
+    private static bool ComparteRango(Card c, IReadOnlyList<Card> board, int cartasBoard)
+    {
+        for (int i = 0; i < cartasBoard; i++) if (board[i].Rank == c.Rank) return true;
+        return false;
+    }
+
+    private static bool TieneProyectoEscalera(Card c0, Card c1, IReadOnlyList<Card> board, int cartasBoard)
+    {
+        int mascara = 0;
+        mascara |= 1 << c0.Rank;
+        mascara |= 1 << c1.Rank;
+        for (int i = 0; i < cartasBoard; i++) mascara |= 1 << board[i].Rank;
+        if ((mascara & (1 << 14)) != 0) mascara |= 1 << 1; // el As tambien cuenta como 1
+        for (int inicio = 1; inicio <= 10; inicio++)
+        {
+            int cuenta = 0;
+            bool usaPropia = false;
+            for (int k = 0; k < 5; k++)
+            {
+                int r = inicio + k;
+                if ((mascara & (1 << r)) == 0) continue;
+                cuenta++;
+                int rr = r == 1 ? 14 : r;
+                if (rr == c0.Rank || rr == c1.Rank) usaPropia = true;
+            }
+            if (cuenta >= 4 && usaPropia) return true;
+        }
+        return false;
+    }
+
+    private static double PercentilPreflop(Card c0, Card c1)
+    {
+        return PercentilPreflop169[IndiceMatriz169(c0, c1)];
+    }
+
+    private static double[] CalcularPercentilesPreflop()
+    {
+        double[] percentil = new double[169];
+        for (int i = 0; i < 169; i++)
+        {
+            double valor = MatrizPreflop169[i];
+            double combosMejores = 0;
+            for (int j = 0; j < 169; j++)
+            {
+                if (MatrizPreflop169[j] >= valor) combosMejores += CombosDeCelda(j);
+            }
+            percentil[i] = combosMejores / 1326.0;
+        }
+        return percentil;
+    }
+
+    private static int CombosDeCelda(int indice)
+    {
+        int fila = indice / 13, col = indice % 13;
+        return fila == col ? 6 : (fila < col ? 4 : 12);
     }
 
     // =================================================================================================
@@ -967,6 +1226,11 @@ public sealed class FI : IPokerAgent, IHandObserver
     // =================================================================================================
     public static double EvaluarFuerzaPreflopIsomorfica(Card c0, Card c1)
     {
+        return MatrizPreflop169[IndiceMatriz169(c0, c1)];
+    }
+
+    private static int IndiceMatriz169(Card c0, Card c1)
+    {
         int r0 = ClampInt(c0.Rank - 2, 0, 12);
         int r1 = ClampInt(c1.Rank - 2, 0, 12);
 
@@ -990,7 +1254,7 @@ public sealed class FI : IPokerAgent, IHandObserver
             col = Math.Min(r0, r1);
         }
 
-        return MatrizPreflop169[fila * 13 + col];
+        return fila * 13 + col;
     }
 
     private void ObtenerMetricasMesaActiva(
