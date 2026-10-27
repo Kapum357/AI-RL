@@ -4,7 +4,7 @@ using System.Diagnostics;
 using AgentsPoker.Core;
 
 /// <summary>
-/// Fi — Agente autonomo hibrido para Limit Texas Hold'em 6-Max (AgentsPoker SDK v0.3.0).
+/// FI — Agente autonomo hibrido para Limit Texas Hold'em 6-Max (AgentsPoker SDK v0.3.0).
 /// Arquitectura DDD autocontenida en un unico archivo C# 9 / .NET Standard 2.1:
 ///   1. Blueprint Preflop Isomorfico (169 clases de equivalencia, cero open-limp, Concepto de Brecha).
 ///   2. Estado de Creencia Bayesiano (Belief State) en 30 manos via IHandObserver.OnHandEnd.
@@ -14,7 +14,7 @@ using AgentsPoker.Core;
 ///      Double Q-Learning y Trazas de Elegibilidad Holandesas TD(lambda) (Sutton & Barto) + Self-Play APU.
 ///   5. Controlador de Supervivencia Top-3 (ICM de 30 manos y proteccion de desempate StackHistory).
 /// </summary>
-public sealed class Fi : IPokerAgent, IHandObserver
+public sealed class FI : IPokerAgent, IHandObserver
 {
     // Presupuesto estricto bajo reloj: corte suave en 180 ms y corte duro en 220 ms (meta < 300 ms en bench, limite 1000 ms en Arena Unity/Mono).
     private const int PresupuestoSimulacionMs = 175;
@@ -24,7 +24,7 @@ public sealed class Fi : IPokerAgent, IHandObserver
 
     // Instancia propia de generador pseudoaleatorio (sin estado compartido entre instancias).
     private readonly Random _rng = new Random(20261016);
-    private string _miNombre = "Fi";
+    private string _miNombre = "FI";
 
     // Mapa de perfiles de oponentes indexado por PlayerNames[seat] (invariante a rotaciones de asiento).
     private readonly Dictionary<string, PerfilRival> _perfiles = new Dictionary<string, PerfilRival>(StringComparer.Ordinal);

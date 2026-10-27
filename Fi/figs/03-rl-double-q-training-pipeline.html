@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Figura 3 — Pipeline de Entrenamiento Offline: Double Q-Learning + Trazas Holandesas TD(λ) — Fi (AgentsPoker SDK v0.3.0)</title>
+  <title>Figura 3 — Pipeline de Entrenamiento Offline: Double Q-Learning + Trazas Holandesas TD(λ) — FI (AgentsPoker SDK v0.3.0)</title>
   <style>
     :root {
       --bg-primary: #0b0f17;
@@ -163,7 +163,7 @@
       <div>
         <span class="badge">Aprendizaje por Refuerzo</span>
         <h1>Figura 3 — Pipeline de Entrenamiento Offline: Double Q-Learning + Trazas Holandesas TD(λ)</h1>
-        <p class="subtitle">Arquitectura del laboratorio Entrenamiento/Program.cs y exportación de constantes static readonly hacia Fi.cs</p>
+        <p class="subtitle">Arquitectura del laboratorio Entrenamiento/Program.cs y exportación de constantes static readonly hacia FI.cs</p>
       </div>
       <div class="controls">
         <button type="button" class="btn" id="btnReset">Vista General</button>
@@ -187,7 +187,7 @@
             </div><div class="metric-card">
               <div class="metric-label">Salida Consola</div>
               <div class="metric-value">C# Array</div>
-              <div class="metric-sub">static readonly listo para Fi.cs</div>
+              <div class="metric-sub">static readonly listo para FI.cs</div>
             </div>
     </div>
 
@@ -212,7 +212,7 @@
   <g class="node" data-node="apu">
     <rect x="30" y="55" width="240" height="110" rx="10" fill="var(--node-fill)" stroke="#38bdf8" stroke-width="2"/>
     <text x="48" y="85" fill="var(--text-primary)" font-size="13" font-weight="700">1. Mesa APU 6-Max Self-Play</text>
-    <text x="48" y="106" fill="var(--text-secondary)" font-size="11">Fi_Learner vs 5 Arquetipos Fijos</text>
+    <text x="48" y="106" fill="var(--text-secondary)" font-size="11">FI_Learner vs 5 Arquetipos Fijos</text>
     <text x="48" y="126" fill="#38bdf8" font-size="11" font-family="monospace">Archimago×2, Rival, Station, Raiser</text>
     <text x="48" y="146" fill="var(--text-secondary)" font-size="11">Estabiliza la no-estacionariedad</text>
   </g>
@@ -254,13 +254,13 @@
     <text x="48" y="280" fill="var(--text-primary)" font-size="13" font-weight="700">6. Generador C# Constantes</text>
     <text x="48" y="301" fill="var(--text-secondary)" font-size="11">Promedio insesgado 0.5*(QA + QB)</text>
     <text x="48" y="321" fill="#f43f5e" font-size="11" font-family="monospace">private static readonly double[]</text>
-    <text x="48" y="341" fill="var(--text-secondary)" font-size="11">Listo para incrustar en Fi.cs</text>
+    <text x="48" y="341" fill="var(--text-secondary)" font-size="11">Listo para incrustar en FI.cs</text>
   </g>
 </svg>
       </div>
       <div class="inspector" id="inspectorPanel">
         <div class="inspector-title" id="inspTitle">Selecciona un componente del diagrama</div>
-        <div class="inspector-tag" id="inspTag">Agents/Fi.cs · C# 9 / .NET Standard 2.1</div>
+        <div class="inspector-tag" id="inspTag">Agents/FI.cs · C# 9 / .NET Standard 2.1</div>
         <p class="inspector-body" id="inspDesc">Haz clic en cualquier bloque del diagrama SVG para inspeccionar su contrato DDD, complejidad algorítmica y garantías de ejecución en la Arena de Unity.</p>
         <ul class="inspector-list" id="inspSpecs"></ul>
       </div>
@@ -268,7 +268,7 @@
   </div>
 
   <script>
-    const NODES = {"apu": {"title": "1. Actualización Asíncrona de Políticas (APU 6-Max)", "tag": "EntrenadorDoubleQTraces.EjecutarCicloApu", "desc": "Congela las políticas de los 5 oponentes en la mesa de entrenamiento mientras el agente aprendiz optimiza su red en línea, evitando la divergencia por no-estacionariedad multi-agente.", "specs": [["Referencia", "PMC9222241 (APU Actor-Critic)"], ["Oponentes", "2× Heuristic, Rival, Station, Raiser"], ["Velocidad", "GameConfig.Training (sin timeout)"]]}, "dutch": {"title": "2. Trazas de Elegibilidad Holandesas TD(λ)", "tag": "ActualizarTrazaPaso (Dutch Traces)", "desc": "Implementa la actualización de traza holandesa de Sutton & Barto: e <- γλe + (1 - αγλ(e^T φ))φ, asignando crédito temporal desde el showdown hacia las decisiones de preflop, flop y turn.", "specs": [["Factor λ", "0.72"], ["Descuento γ", "0.98"], ["Referencia", "Sutton & Barto Cap. 12 (True Online TD)"]]}, "doubleq": {"title": "3. Estimadores Desacoplados Double Q-Learning", "tag": "_qA[12×3] y _qB[12×3]", "desc": "En póker las recompensas tienen alta varianza; Q-learning estándar sobreestima jugadas agresivas ruidosas. Double Q-Learning elige la acción óptima con QA y evalúa su valor con QB.", "specs": [["Memoria", "2× tablas lineales compactas"], ["Costo por Paso", "O(DimOculta × NumAcciones)"], ["Referencia", "Sutton & Barto §6.7 (Double Q-Learning)"]]}, "clipping": {"title": "4. Moldeo de Recompensa Real y Error Clipping", "tag": "CerrarEpisodioTerminal", "desc": "Usa el cambio neto real de fichas en ciegas grandes (res.Net[0] / BigBlind, que ya incluye las ciegas) escalado con Math.Tanh y recorta el error TD al intervalo [-1, 1].", "specs": [["Recompensa", "Math.Tanh(bb / 8.0)"], ["TD Error Clipping", "[-1.0, +1.0]"], ["Regla GUIA_AGENTES", "Cero castigo artificial al FOLD"]]}, "bench": {"title": "5. Doble Banco Estadístico (bb/100 y Clasif% Top-3)", "tag": "Fase A (Largo Plazo) + Fase B (TableMatch 30m)", "desc": "Evalúa tanto la tasa de ganancia asintótica en bb/100 como el porcentaje real de clasificación Top-3 en mesas de 30 manos con asientos rotados al azar e intervalo de confianza del 95%.", "specs": [["Métrica Primaria Torneo", "Clasif% Top-3 (± IC 95%)"], ["Métrica Asintótica", "bb/100 (± IC 95%)"], ["Control de Latencia", "Cronometro (ms prom y ms máx)"]]}, "export": {"title": "6. Exportación Directa a C# (static readonly)", "tag": "ImprimirBloqueStaticReadonlyConsola()", "desc": "Al finalizar el entrenamiento imprime en la terminal el arreglo exacto private static readonly double[] PesosCapaSalida promediando QA y QB para pegarlo en Agents/Fi.cs.", "specs": [["Cumplimiento Arena", "Sin lectura de archivos en torneo"], ["Formato", "C# 9 / .NET Standard 2.1"], ["Warm-Start", "Inicializado con SemillaSalida"]]}};
+    const NODES = {"apu": {"title": "1. Actualización Asíncrona de Políticas (APU 6-Max)", "tag": "EntrenadorDoubleQTraces.EjecutarCicloApu", "desc": "Congela las políticas de los 5 oponentes en la mesa de entrenamiento mientras el agente aprendiz optimiza su red en línea, evitando la divergencia por no-estacionariedad multi-agente.", "specs": [["Referencia", "PMC9222241 (APU Actor-Critic)"], ["Oponentes", "2× Heuristic, Rival, Station, Raiser"], ["Velocidad", "GameConfig.Training (sin timeout)"]]}, "dutch": {"title": "2. Trazas de Elegibilidad Holandesas TD(λ)", "tag": "ActualizarTrazaPaso (Dutch Traces)", "desc": "Implementa la actualización de traza holandesa de Sutton & Barto: e <- γλe + (1 - αγλ(e^T φ))φ, asignando crédito temporal desde el showdown hacia las decisiones de preflop, flop y turn.", "specs": [["Factor λ", "0.72"], ["Descuento γ", "0.98"], ["Referencia", "Sutton & Barto Cap. 12 (True Online TD)"]]}, "doubleq": {"title": "3. Estimadores Desacoplados Double Q-Learning", "tag": "_qA[12×3] y _qB[12×3]", "desc": "En póker las recompensas tienen alta varianza; Q-learning estándar sobreestima jugadas agresivas ruidosas. Double Q-Learning elige la acción óptima con QA y evalúa su valor con QB.", "specs": [["Memoria", "2× tablas lineales compactas"], ["Costo por Paso", "O(DimOculta × NumAcciones)"], ["Referencia", "Sutton & Barto §6.7 (Double Q-Learning)"]]}, "clipping": {"title": "4. Moldeo de Recompensa Real y Error Clipping", "tag": "CerrarEpisodioTerminal", "desc": "Usa el cambio neto real de fichas en ciegas grandes (res.Net[0] / BigBlind, que ya incluye las ciegas) escalado con Math.Tanh y recorta el error TD al intervalo [-1, 1].", "specs": [["Recompensa", "Math.Tanh(bb / 8.0)"], ["TD Error Clipping", "[-1.0, +1.0]"], ["Regla GUIA_AGENTES", "Cero castigo artificial al FOLD"]]}, "bench": {"title": "5. Doble Banco Estadístico (bb/100 y Clasif% Top-3)", "tag": "Fase A (Largo Plazo) + Fase B (TableMatch 30m)", "desc": "Evalúa tanto la tasa de ganancia asintótica en bb/100 como el porcentaje real de clasificación Top-3 en mesas de 30 manos con asientos rotados al azar e intervalo de confianza del 95%.", "specs": [["Métrica Primaria Torneo", "Clasif% Top-3 (± IC 95%)"], ["Métrica Asintótica", "bb/100 (± IC 95%)"], ["Control de Latencia", "Cronometro (ms prom y ms máx)"]]}, "export": {"title": "6. Exportación Directa a C# (static readonly)", "tag": "ImprimirBloqueStaticReadonlyConsola()", "desc": "Al finalizar el entrenamiento imprime en la terminal el arreglo exacto private static readonly double[] PesosCapaSalida promediando QA y QB para pegarlo en Agents/FI.cs.", "specs": [["Cumplimiento Arena", "Sin lectura de archivos en torneo"], ["Formato", "C# 9 / .NET Standard 2.1"], ["Warm-Start", "Inicializado con SemillaSalida"]]}};
     const defaultNodeKey = Object.keys(NODES)[0];
 
     function selectNode(key) {

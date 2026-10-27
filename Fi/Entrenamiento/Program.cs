@@ -7,7 +7,7 @@ using AgentsPoker.Core;
 using AgentsPoker.Core.Agents;
 
 // =====================================================================================================
-// LABORATORIO DE ENTRENAMIENTO Y BENCHMARK — AGENTE Fi (AgentsPoker SDK v0.3.0)
+// LABORATORIO DE ENTRENAMIENTO Y BENCHMARK — AGENTE FI (AgentsPoker SDK v0.3.0)
 //
 // Implementa el pipeline offline de Aprendizaje por Refuerzo (Sutton & Barto, 2da Ed.):
 //   1. Double Q-Learning (estimadores desacoplados QA y QB para eliminar el sesgo de maximizacion).
@@ -18,14 +18,14 @@ using AgentsPoker.Core.Agents;
 //      - AlwaysRaiseAgent ("Raiser")
 //      - Rival (TAG baseline del SDK)
 //   4. Exportacion directa en consola del bloque C# `private static readonly double[]` listo para
-//      pegar en `Agents/Fi.cs`, seguida de las pruebas oficiales A) bb/100 y B) Clasif% Top-3.
+//      pegar en `Agents/FI.cs`, seguida de las pruebas oficiales A) bb/100 y B) Clasif% Top-3.
 //
 // Ejecucion:
 //   .\entrenar.cmd          (30 s por fase)
 //   .\entrenar.cmd 300      (300 s por fase: mayor precision estadistica)
 // =====================================================================================================
 
-Func<IPokerAgent> crearMiAgente = () => new Fi();
+Func<IPokerAgent> crearMiAgente = () => new FI();
 
 var rivales = new List<(string Nombre, Func<IPokerAgent> Crear)>
 {
@@ -38,7 +38,7 @@ var rivales = new List<(string Nombre, Func<IPokerAgent> Crear)>
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 double segundos = args.Length > 0 ? double.Parse(args[0], CultureInfo.InvariantCulture) : 30;
-Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Version.ToString(3)} | Agente: Fi | {segundos} s por fase");
+Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Version.ToString(3)} | Agente: FI | {segundos} s por fase");
 
 // -----------------------------------------------------------------------------------------------------
 // FASE 0: ENTRENAMIENTO OFFLINE DOUBLE Q-LEARNING + TRAZAS HOLANDESAS TD(LAMBDA) + APU SELF-PLAY
@@ -57,7 +57,7 @@ Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Ve
     var cfg = GameConfig.Training(seed: 1);
     var mesa = new PokerTable(cfg);
     var yo = new Cronometro(crearMiAgente());
-    mesa.Seat(yo, "Fi");
+    mesa.Seat(yo, "FI");
     foreach (var r in rivales) mesa.Seat(r.Crear(), r.Nombre);
 
     long manos = 0;
@@ -95,7 +95,7 @@ Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Ve
     var reloj = Stopwatch.StartNew();
     while (reloj.Elapsed.TotalSeconds < segundos)
     {
-        var asientos = new List<(string Nombre, Func<IPokerAgent> Crear)> { ("Fi", crearMiAgente) };
+        var asientos = new List<(string Nombre, Func<IPokerAgent> Crear)> { ("FI", crearMiAgente) };
         asientos.AddRange(rivales);
         asientos = asientos.OrderBy(_ => rng.Next()).ToList();
 
@@ -104,7 +104,7 @@ Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Ve
         var partida = new TableMatch(mesa, handsToPlay: 30, qualifiers: clasificanPorMesa);
         partida.PlayAll();
 
-        var yo = partida.GetStandings().First(s => s.Name == "Fi");
+        var yo = partida.GetStandings().First(s => s.Name == "FI");
         mesas++;
         if (yo.Qualifies) clasifica++;
         if (yo.Rank == 1) gana++;
@@ -117,11 +117,11 @@ Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Ve
                       $"   Puesto prom {rankSuma / (double)mesas:F2}   Stack prom {stackSuma / mesas:N0}");
 }
 
-Console.WriteLine("\nSiguiente paso, con el timeout real del torneo (1000 ms):  .\\run.cmd bench --agent Fi --builtin Heuristic*5 --matches 200");
+Console.WriteLine("\nSiguiente paso, con el timeout real del torneo (1000 ms):  .\\run.cmd bench --agent FI --builtin Heuristic*5 --matches 200");
 
 /// <summary>
 /// Motor de Entrenamiento Offline: Double Q-Learning con Trazas de Elegibilidad Holandesas TD(lambda).
-/// Optimiza los pesos de salida (12x3) y sesgos (3) sobre la representacion de caracteristicas de Fi.
+/// Optimiza los pesos de salida (12x3) y sesgos (3) sobre la representacion de caracteristicas de FI.
 /// </summary>
 sealed class EntrenadorDoubleQTraces
 {
@@ -138,7 +138,7 @@ sealed class EntrenadorDoubleQTraces
     private readonly double[] _trazaB = new double[DimOculta * NumAcciones];
     private long _episodios;
 
-    // Inicializacion con los pesos base de la capa de salida de Fi (warm-start de Sandholm)
+    // Inicializacion con los pesos base de la capa de salida de FI (warm-start de Sandholm)
     private static readonly double[] SemillaSalida = new double[DimOculta * NumAcciones]
     {
         -0.95,  0.38,  0.92,
@@ -169,8 +169,8 @@ sealed class EntrenadorDoubleQTraces
     {
         var cfg = GameConfig.Training(seed: 101);
         var mesa = new PokerTable(cfg);
-        var agenteAprendiz = new AgenteSondaDoubleQ(this, new Fi());
-        mesa.Seat(agenteAprendiz, "Fi_Learner");
+        var agenteAprendiz = new AgenteSondaDoubleQ(this, new FI());
+        mesa.Seat(agenteAprendiz, "FI_Learner");
         foreach (var r in rivalesBase) mesa.Seat(r.Crear(), r.Nombre);
 
         var reloj = Stopwatch.StartNew();
@@ -256,7 +256,7 @@ sealed class EntrenadorDoubleQTraces
 
     public void ImprimirBloqueStaticReadonlyConsola()
     {
-        Console.WriteLine("  // Bloque static readonly optimizado (promedio insesgado QA + QB) listo para Agents/Fi.cs:");
+        Console.WriteLine("  // Bloque static readonly optimizado (promedio insesgado QA + QB) listo para Agents/FI.cs:");
         Console.WriteLine("  private static readonly double[] PesosCapaSalida = new double[12 * 3]");
         Console.WriteLine("  {");
         for (int j = 0; j < DimOculta; j++)
@@ -283,11 +283,11 @@ sealed class EntrenadorDoubleQTraces
 sealed class AgenteSondaDoubleQ : IPokerAgent, IHandObserver
 {
     private readonly EntrenadorDoubleQTraces _entrenador;
-    private readonly Fi _baseAgente;
+    private readonly FI _baseAgente;
     private double[] _phiPrevia;
     private int _accionPrevia = -1;
 
-    public AgenteSondaDoubleQ(EntrenadorDoubleQTraces entrenador, Fi baseAgente)
+    public AgenteSondaDoubleQ(EntrenadorDoubleQTraces entrenador, FI baseAgente)
     {
         _entrenador = entrenador;
         _baseAgente = baseAgente;
@@ -328,7 +328,7 @@ sealed class AgenteSondaDoubleQ : IPokerAgent, IHandObserver
 
     private static double[] ExtraerVectorCompacto(PlayerObservation o)
     {
-        double fPre = Fi.EvaluarFuerzaPreflopIsomorfica(o.HoleCards[0], o.HoleCards[1]);
+        double fPre = FI.EvaluarFuerzaPreflopIsomorfica(o.HoleCards[0], o.HoleCards[1]);
         double potOdds = o.PotOdds;
         double calle = ((int)o.Street) / 3.0;
         double capRatio = o.MaxBetsPerStreet > 0 ? o.BetsThisStreet / (double)o.MaxBetsPerStreet : 0.0;
@@ -351,7 +351,7 @@ sealed class AgenteSondaDoubleQ : IPokerAgent, IHandObserver
     }
 }
 
-/// <summary>Mide el tiempo de cada decision y reenvia OnHandEnd a Fi.</summary>
+/// <summary>Mide el tiempo de cada decision y reenvia OnHandEnd a FI.</summary>
 sealed class Cronometro : IPokerAgent, IHandObserver
 {
     private readonly IPokerAgent _agente;
