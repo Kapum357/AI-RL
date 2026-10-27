@@ -22,6 +22,11 @@ public sealed class FI : IPokerAgent, IHandObserver
     private const int MaxSimulaciones = 14000;
     private const int MinSimulaciones = 280;
     private const int IntentosRechazo = 6;
+    // Apuestas por fold equity: descuento de confianza sobre la tasa de fold estimada y margen minimo en ciegas grandes.
+    private const double FactorConfianzaFold = 0.90;
+    private const double MargenFoldEquityBb = 0.25;
+    private const int MinMuestrasFold = 3;
+    private const bool FarolEnRiver = true;
 
     // Instancia propia de generador pseudoaleatorio (sin estado compartido entre instancias).
     private readonly Random _rng = new Random(20261016);
@@ -181,6 +186,7 @@ public sealed class FI : IPokerAgent, IHandObserver
         public double TasaFarol;
         public double FoldAnteApuesta;
         public bool EsStation;
+        public int MuestrasFold;
         public bool PusoFichasPreflop;
         public bool SubioPreflop;
         public int AgresionesPostflop;
@@ -550,13 +556,15 @@ public sealed class FI : IPokerAgent, IHandObserver
         // Evaluacion de Semi-Bluff y Apuesta de Continuacion (C-Bet) cuando nadie ha apostado en la calle actual
         if (!o.IsFacingBet && o.CanRaise)
         {
-            bool buenSemiBluff = o.Street != Street.River
-                && potencialDraws >= 0.08
-                && foldRateMesa >= 0.36
-                && rivales <= 2
-                && !ctx.EnZonaSeguraFinal;
+            if (equidadEfectiva + impulsoMlpRaise >= umbralRaise)
+            {
+                return ActionType.RAISE;
+            }
 
-            if (equidadEfectiva + impulsoMlpRaise >= umbralRaise || buenSemiBluff)
+            // Apuesta por fold equity (Teoria de la Utilidad, AIMA 16): comparar la utilidad esperada de apostar
+            // contra la de pasar, usando la probabilidad de que TODOS los rivales activos se retiren.
+            if (!ctx.EnZonaSeguraFinal && rivales <= 2 && (FarolEnRiver || o.Street != Street.River)
+                && ApostarPorFoldEquityConviene(o, equidadEfectiva))
             {
                 return ActionType.RAISE;
             }
@@ -603,6 +611,30 @@ public sealed class FI : IPokerAgent, IHandObserver
         }
 
         return ActionType.FOLD;
+    }
+
+    /// <summary>
+    /// Utilidad esperada de apostar vs pasar cuando nadie ha apostado (sin contar re-subidas):
+    ///   EU(apostar) = Pfold * Bote + (1 - Pfold) * (eq * (Bote + 2B) - B)
+    ///   EU(pasar)   = eq * Bote
+    /// Pfold = producto de la tasa de fold ante apuesta postflop de cada rival activo (estimador bayesiano).
+    /// Nunca se farolea a una calling station comprobada.
+    /// </summary>
+    private bool ApostarPorFoldEquityConviene(PlayerObservation o, double equidad)
+    {
+        double pFoldTodos = 1.0;
+        for (int i = 0; i < _numLecturas; i++)
+        {
+            if (_lecturasActivos[i].EsStation || _lecturasActivos[i].MuestrasFold < MinMuestrasFold) return false;
+            pFoldTodos *= _lecturasActivos[i].FoldAnteApuesta * FactorConfianzaFold;
+        }
+        if (_numLecturas == 0) return false;
+
+        double bote = o.Pot;
+        double b = o.BetSize;
+        double euApostar = pFoldTodos * bote + (1.0 - pFoldTodos) * (equidad * (bote + 2.0 * b) - b);
+        double euPasar = equidad * bote;
+        return euApostar > euPasar + MargenFoldEquityBb * o.BigBlind;
     }
 
     // =================================================================================================
@@ -753,6 +785,7 @@ public sealed class FI : IPokerAgent, IHandObserver
                     l.TasaFarol = perf.TasaFarol;
                     l.FoldAnteApuesta = perf.FoldAnteApuesta;
                     l.EsStation = perf.EsCallingStation;
+                    l.MuestrasFold = perf.EnfrentoApuestaPostflop;
                 }
 
                 // Acciones de este rival en la mano actual (historial publico)
