@@ -2,41 +2,36 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
 using AgentsPoker.Core;
 using AgentsPoker.Core.Agents;
 
 // =====================================================================================================
-// LABORATORIO DE ENTRENAMIENTO Y BENCHMARK — AGENTE FI (AgentsPoker SDK v0.3.0)
-//
-// Implementa el pipeline offline de Aprendizaje por Refuerzo (Sutton & Barto, 2da Ed.):
-//   1. Double Q-Learning (estimadores desacoplados QA y QB para eliminar el sesgo de maximizacion).
-//   2. Trazas de Elegibilidad Holandesas (True Online TD(lambda)) a traves de las 4 calles de apuestas.
-//   3. Actualizacion Asincrona de Politicas (APU Multi-Agent Self-Play) contra la bateria de arquetipos:
-//      - SimpleHeuristicAgent ("Archimago", Jefe Final del torneo)
-//      - CallingStationAgent ("Station")
-//      - AlwaysRaiseAgent ("Raiser")
-//      - Rival (TAG baseline del SDK)
-//   4. Exportacion directa en consola del bloque C# `private static readonly double[]` listo para
-//      pegar en `Agents/FI.cs`, seguida de las pruebas oficiales A) bb/100 y B) Clasif% Top-3.
-//
-// Ejecucion:
-//   .\entrenar.cmd          (30 s por fase)
-//   .\entrenar.cmd 300      (300 s por fase: mayor precision estadistica)
+// LABORATORIO DE CO-EVOLUCION Y ENTRENAMIENTO AUTONOMO — FI & JACKPOT (AgentsPoker SDK v0.3.0)
 // =====================================================================================================
 
 Func<IPokerAgent> crearMiAgente = () => new FI();
 
 var rivales = new List<(string Nombre, Func<IPokerAgent> Crear)>
 {
-    ("Heuristic", () => new SimpleHeuristicAgent()),
-    ("Heuristic2", () => new SimpleHeuristicAgent()),
-    ("Rival", () => new Rival()),
+    ("jackpot", () => new jackpot()),
     ("Station", () => new CallingStationAgent()),
     ("Raiser", () => new AlwaysRaiseAgent()),
+    ("Random", () => new RandomAgent()),
 };
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+if (args.Any(a => a.Equals("--auto", StringComparison.OrdinalIgnoreCase)))
+{
+    CoEvolutionEngine.Ejecutar(args);
+    return;
+}
+
 double segundos = args.Length > 0 ? double.Parse(args[0], CultureInfo.InvariantCulture) : 30;
 Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Version.ToString(3)} | Agente: FI | {segundos} s por fase");
 
@@ -377,5 +372,563 @@ sealed class Cronometro : IPokerAgent, IHandObserver
     public void OnHandEnd(HandSummary s)
     {
         if (_agente is IHandObserver h) h.OnHandEnd(s);
+    }
+}
+
+public sealed class EstadoLiga
+{
+    public int Generacion { get; set; }
+    public double MinutosTotales { get; set; }
+    public int PromocionesFI { get; set; }
+    public int PromocionesJackpot { get; set; }
+    public double[] CampeonFI { get; set; }
+    public double[] CampeonJackpot { get; set; }
+    public double[] AdamM_FI { get; set; }
+    public double[] AdamV_FI { get; set; }
+    public double[] AdamM_Jackpot { get; set; }
+    public double[] AdamV_Jackpot { get; set; }
+    public List<double[]> HofFI { get; set; } = new List<double[]>();
+    public List<double[]> HofJackpot { get; set; } = new List<double[]>();
+}
+
+public static class CoEvolutionEngine
+{
+    private const int SimsFijasFI = 180;
+    private const int SimsFijasJackpot = 80;
+
+    public static void Ejecutar(string[] args)
+    {
+        double duracionMinutos = 480.0;
+        double checkpointMin = 60.0;
+        bool reanudar = args.Any(a => a.Equals("--reanudar", StringComparison.OrdinalIgnoreCase));
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i].Equals("--horas", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length &&
+                double.TryParse(args[i + 1], NumberStyles.Any, CultureInfo.InvariantCulture, out double h))
+            {
+                duracionMinutos = h * 60.0;
+            }
+            else if (args[i].Equals("--minutos", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length &&
+                     double.TryParse(args[i + 1], NumberStyles.Any, CultureInfo.InvariantCulture, out double m))
+            {
+                duracionMinutos = m;
+            }
+            else if (args[i].Equals("--checkpoint-min", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length &&
+                     double.TryParse(args[i + 1], NumberStyles.Any, CultureInfo.InvariantCulture, out double c))
+            {
+                checkpointMin = Math.Max(1.0, c);
+            }
+        }
+
+        string sdkDir = EncontrarDirectorioSdk();
+        string dirAuto = Path.Combine(sdkDir, "entrenamiento-auto");
+        string dirHof = Path.Combine(dirAuto, "hof");
+        Directory.CreateDirectory(dirAuto);
+        Directory.CreateDirectory(dirHof);
+
+        string rutaEstado = Path.Combine(dirAuto, "estado.json");
+        string rutaCsv = Path.Combine(dirAuto, "historial.csv");
+
+        EstadoLiga estado = null;
+        if (reanudar && File.Exists(rutaEstado))
+        {
+            try
+            {
+                string json = File.ReadAllText(rutaEstado);
+                estado = JsonSerializer.Deserialize<EstadoLiga>(json);
+                Console.WriteLine($"[Reanudado] Generacion {estado.Generacion}, {estado.MinutosTotales:F1} min previos, Promociones: FI={estado.PromocionesFI}, Jackpot={estado.PromocionesJackpot}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Aviso] No se pudo leer estado previo: {ex.Message}. Iniciando de cero.");
+            }
+        }
+
+        if (estado == null)
+        {
+            estado = new EstadoLiga
+            {
+                Generacion = 0,
+                MinutosTotales = 0,
+                PromocionesFI = 0,
+                PromocionesJackpot = 0,
+                CampeonFI = (double[])FI.ParametrosBase.Clone(),
+                CampeonJackpot = (double[])jackpot.ParametrosBase.Clone(),
+                AdamM_FI = new double[FI.TotalParametros],
+                AdamV_FI = new double[FI.TotalParametros],
+                AdamM_Jackpot = new double[jackpot.ParametrosBase.Length],
+                AdamV_Jackpot = new double[jackpot.ParametrosBase.Length]
+            };
+        }
+
+        if (!File.Exists(rutaCsv))
+        {
+            File.WriteAllText(rutaCsv, "Generacion,Agente,DeltaGrad,Score,Promovido,RuidoPct,Minutos\n", Encoding.UTF8);
+        }
+
+        Console.WriteLine($"=== INICIO CO-EVOLUCION FI & JACKPOT ===");
+        Console.WriteLine($"Meta: {duracionMinutos:F0} min | Checkpoint: cada {checkpointMin:F0} min | Reparto: 90% FI / 10% Jackpot | Ruido: 1-9%");
+        Console.WriteLine($"Hilos CPU: {Environment.ProcessorCount} | Dimension FI: {estado.CampeonFI.Length} | Dimension Jackpot: {estado.CampeonJackpot.Length}\n");
+
+        var relojTotal = Stopwatch.StartNew();
+        var relojUltimoCheckpoint = Stopwatch.StartNew();
+        var rngGlobal = new Random(1337 + estado.Generacion);
+
+        double[] thetaFI = (double[])estado.CampeonFI.Clone();
+        double[] thetaJP = (double[])estado.CampeonJackpot.Clone();
+
+        int pasoAdamFI = Math.Max(1, estado.Generacion);
+        int pasoAdamJP = Math.Max(1, estado.Generacion / 10);
+
+        while (relojTotal.Elapsed.TotalMinutes < duracionMinutos)
+        {
+            estado.Generacion++;
+            bool optimizarFI = (estado.Generacion % 10) != 0; // 90% FI, 10% Jackpot
+
+            // Ruido dinamico aleatorio entre 1% y 9%
+            double ruidoPct = 0.01 + rngGlobal.NextDouble() * 0.08;
+
+            if (optimizarFI)
+            {
+                pasoAdamFI++;
+                double deltaNorm = OptimizarPasoES(
+                    thetaFI,
+                    estado.AdamM_FI,
+                    estado.AdamV_FI,
+                    pasoAdamFI,
+                    sigma: 0.035,
+                    alpha: 0.02,
+                    lambdaL2: 0.001,
+                    baseOriginal: FI.ParametrosBase,
+                    esFI: true,
+                    estado,
+                    ruidoPct,
+                    rngGlobal);
+
+                // Gate de promocion held-out cada 10 generaciones de FI
+                if (estado.Generacion % 10 == 9)
+                {
+                    bool promovido = EvaluarGateHeldOut(thetaFI, estado.CampeonFI, esFI: true, estado, rngGlobal, out double edge);
+                    if (promovido)
+                    {
+                        estado.PromocionesFI++;
+                        estado.HofFI.Add((double[])estado.CampeonFI.Clone());
+                        if (estado.HofFI.Count > 15) estado.HofFI.RemoveAt(0);
+                        estado.CampeonFI = (double[])thetaFI.Clone();
+
+                        ActualizarCodigoFI(sdkDir, estado.CampeonFI);
+                        Console.WriteLine($"\n>>> [PROMOCION FI] Gen {estado.Generacion}: Ventaja held-out +{edge:F3} sobre campeon. FI.cs actualizado!");
+                    }
+                }
+
+                if (estado.Generacion % 5 == 0 || relojUltimoCheckpoint.Elapsed.TotalMinutes >= checkpointMin)
+                {
+                    double mins = estado.MinutosTotales + relojTotal.Elapsed.TotalMinutes;
+                    Console.WriteLine($"[Gen {estado.Generacion,4} | FI] Delta: {deltaNorm:F3} | Ruido: {ruidoPct * 100:F1}% | Promociones FI: {estado.PromocionesFI}, JP: {estado.PromocionesJackpot} | {mins:F1}m");
+                }
+            }
+            else
+            {
+                pasoAdamJP++;
+                double deltaNorm = OptimizarPasoES(
+                    thetaJP,
+                    estado.AdamM_Jackpot,
+                    estado.AdamV_Jackpot,
+                    pasoAdamJP,
+                    sigma: 0.03,
+                    alpha: 0.015,
+                    lambdaL2: 0.001,
+                    baseOriginal: jackpot.ParametrosBase,
+                    esFI: false,
+                    estado,
+                    ruidoPct,
+                    rngGlobal);
+
+                // Gate de promocion held-out para Jackpot
+                bool promovido = EvaluarGateHeldOut(thetaJP, estado.CampeonJackpot, esFI: false, estado, rngGlobal, out double edge);
+                if (promovido)
+                {
+                    estado.PromocionesJackpot++;
+                    estado.HofJackpot.Add((double[])estado.CampeonJackpot.Clone());
+                    if (estado.HofJackpot.Count > 15) estado.HofJackpot.RemoveAt(0);
+                    estado.CampeonJackpot = (double[])thetaJP.Clone();
+
+                    ActualizarCodigoJackpot(sdkDir, estado.CampeonJackpot);
+                    Console.WriteLine($"\n>>> [PROMOCION JACKPOT] Gen {estado.Generacion}: Ventaja held-out +{edge:F3}. jackpot.cs actualizado!");
+                }
+
+                double mins = estado.MinutosTotales + relojTotal.Elapsed.TotalMinutes;
+                Console.WriteLine($"[Gen {estado.Generacion,4} | JP] Delta: {deltaNorm:F3} | Ruido: {ruidoPct * 100:F1}% | Promociones FI: {estado.PromocionesFI}, JP: {estado.PromocionesJackpot} | {mins:F1}m");
+            }
+
+            // Checkpoint horario a disco
+            if (relojUltimoCheckpoint.Elapsed.TotalMinutes >= checkpointMin)
+            {
+                estado.MinutosTotales += relojUltimoCheckpoint.Elapsed.TotalMinutes;
+                relojUltimoCheckpoint.Restart();
+                GuardarEstado(rutaEstado, estado);
+                ActualizarCodigoFI(sdkDir, estado.CampeonFI);
+                ActualizarCodigoJackpot(sdkDir, estado.CampeonJackpot);
+                Console.WriteLine($"[Checkpoint Guardado] {estado.MinutosTotales:F1} min acumulados.");
+            }
+        }
+
+        // Cierre final
+        estado.MinutosTotales += relojUltimoCheckpoint.Elapsed.TotalMinutes;
+        GuardarEstado(rutaEstado, estado);
+        ActualizarCodigoFI(sdkDir, estado.CampeonFI);
+        ActualizarCodigoJackpot(sdkDir, estado.CampeonJackpot);
+
+        Console.WriteLine($"\n=== CO-EVOLUCION COMPLETADA ===");
+        Console.WriteLine($"Total Generaciones: {estado.Generacion} | Minutos: {estado.MinutosTotales:F1}");
+        Console.WriteLine($"Promociones FI: {estado.PromocionesFI} | Promociones Jackpot: {estado.PromocionesJackpot}");
+        Console.WriteLine($"Archivos actualizados: FI/Agents/FI.cs y FI/Agents/jackpot.cs");
+    }
+
+    private static double OptimizarPasoES(
+        double[] theta,
+        double[] adamM,
+        double[] adamV,
+        int t,
+        double sigma,
+        double alpha,
+        double lambdaL2,
+        double[] baseOriginal,
+        bool esFI,
+        EstadoLiga estado,
+        double ruidoPct,
+        Random rng)
+    {
+        int dim = theta.Length;
+        int numPares = 8;
+        int partidasPorEvaluacion = 12;
+
+        var epsilons = new double[numPares][];
+        for (int p = 0; p < numPares; p++)
+        {
+            var ep = new double[dim];
+            for (int d = 0; d < dim; d++) ep[d] = Normal(rng);
+            epsilons[p] = ep;
+        }
+
+        int semillaBase = rng.Next();
+        var scoresPos = new double[numPares];
+        var scoresNeg = new double[numPares];
+
+        Parallel.For(0, numPares, p =>
+        {
+            var rngP = new Random(semillaBase + p * 31);
+            var ep = epsilons[p];
+
+            var thetaPos = new double[dim];
+            var thetaNeg = new double[dim];
+            for (int d = 0; d < dim; d++)
+            {
+                thetaPos[d] = theta[d] + sigma * ep[d];
+                thetaNeg[d] = theta[d] - sigma * ep[d];
+            }
+
+            scoresPos[p] = EvaluarCandidato(thetaPos, esFI, estado, partidasPorEvaluacion, ruidoPct, rngP.Next());
+            scoresNeg[p] = EvaluarCandidato(thetaNeg, esFI, estado, partidasPorEvaluacion, ruidoPct, rngP.Next());
+        });
+
+        double b1 = 0.9;
+        double b2 = 0.999;
+        double epsAdam = 1e-8;
+        double gradNorm = 0.0;
+
+        for (int d = 0; d < dim; d++)
+        {
+            double suma = 0.0;
+            for (int p = 0; p < numPares; p++)
+            {
+                suma += (scoresPos[p] - scoresNeg[p]) * epsilons[p][d];
+            }
+            double grad = suma / (2.0 * numPares * sigma);
+
+            grad -= lambdaL2 * (theta[d] - baseOriginal[d]);
+
+            adamM[d] = b1 * adamM[d] + (1.0 - b1) * grad;
+            adamV[d] = b2 * adamV[d] + (1.0 - b2) * grad * grad;
+
+            double mHat = adamM[d] / (1.0 - Math.Pow(b1, t));
+            double vHat = adamV[d] / (1.0 - Math.Pow(b2, t));
+
+            double paso = alpha * mHat / (Math.Sqrt(vHat) + epsAdam);
+            theta[d] += paso;
+            gradNorm += paso * paso;
+        }
+
+        return Math.Sqrt(gradNorm);
+    }
+
+    private static double EvaluarCandidato(double[] parametros, bool esFI, EstadoLiga estado, int matches, double ruidoPct, int seed)
+    {
+        var rng = new Random(seed);
+        double scoreAcumulado = 0.0;
+
+        for (int m = 0; m < matches; m++)
+        {
+            int numJugadores = rng.Next(3, 7);
+            int clasifican = Math.Min(3, numJugadores - 1);
+
+            var mesa = new PokerTable(GameConfig.Training(seed: rng.Next()));
+            IPokerAgent cand = esFI ? (IPokerAgent)new FI(parametros, SimsFijasFI) : new jackpot(parametros, SimsFijasJackpot);
+
+            var asientos = new List<(string Nombre, IPokerAgent Agente)>
+            {
+                ("CANDIDATO", cand)
+            };
+
+            for (int s = 1; s < numJugadores; s++)
+            {
+                if (rng.NextDouble() < ruidoPct)
+                {
+                    asientos.Add(($"Random_{s}", new RandomAgent()));
+                }
+                else if (esFI)
+                {
+                    double r = rng.NextDouble();
+                    if (r < 0.40)
+                    {
+                        asientos.Add(($"JP_{s}", new jackpot(estado.CampeonJackpot, SimsFijasJackpot)));
+                    }
+                    else if (r < 0.65 && estado.HofJackpot.Count > 0)
+                    {
+                        var pJp = estado.HofJackpot[rng.Next(estado.HofJackpot.Count)];
+                        asientos.Add(($"JpHof_{s}", new jackpot(pJp, SimsFijasJackpot)));
+                    }
+                    else if (r < 0.85)
+                    {
+                        asientos.Add(($"FI_Champ_{s}", new FI(estado.CampeonFI, SimsFijasFI)));
+                    }
+                    else if (estado.HofFI.Count > 0)
+                    {
+                        var pFi = estado.HofFI[rng.Next(estado.HofFI.Count)];
+                        asientos.Add(($"FiHof_{s}", new FI(pFi, SimsFijasFI)));
+                    }
+                    else
+                    {
+                        asientos.Add(($"JP_Sub_{s}", new jackpot(estado.CampeonJackpot, SimsFijasJackpot)));
+                    }
+                }
+                else
+                {
+                    double r = rng.NextDouble();
+                    if (r < 0.55)
+                    {
+                        asientos.Add(($"FI_{s}", new FI(estado.CampeonFI, SimsFijasFI)));
+                    }
+                    else if (r < 0.75 && estado.HofFI.Count > 0)
+                    {
+                        var pFi = estado.HofFI[rng.Next(estado.HofFI.Count)];
+                        asientos.Add(($"FiHof_{s}", new FI(pFi, SimsFijasFI)));
+                    }
+                    else if (r < 0.90)
+                    {
+                        asientos.Add(($"JP_Champ_{s}", new jackpot(estado.CampeonJackpot, SimsFijasJackpot)));
+                    }
+                    else if (estado.HofJackpot.Count > 0)
+                    {
+                        var pJp = estado.HofJackpot[rng.Next(estado.HofJackpot.Count)];
+                        asientos.Add(($"JpHof_{s}", new jackpot(pJp, SimsFijasJackpot)));
+                    }
+                    else
+                    {
+                        asientos.Add(($"FI_Sub_{s}", new FI(estado.CampeonFI, SimsFijasFI)));
+                    }
+                }
+            }
+
+            for (int i = asientos.Count - 1; i > 0; i--)
+            {
+                int k = rng.Next(i + 1);
+                var tmp = asientos[i];
+                asientos[i] = asientos[k];
+                asientos[k] = tmp;
+            }
+
+            foreach (var a in asientos) mesa.Seat(a.Agente, a.Nombre);
+
+            var partida = new TableMatch(mesa, handsToPlay: 30, qualifiers: clasifican);
+            partida.PlayAll();
+
+            var candStanding = partida.GetStandings().First(st => st.Name == "CANDIDATO");
+
+            double qualScore = candStanding.Qualifies ? 1.0 : 0.0;
+            double rankScore = (numJugadores - candStanding.Rank) / (double)(numJugadores - 1);
+            double chipDelta = Math.Max(-1.0, Math.Min(1.0, (candStanding.Stack - 10000) / 10000.0));
+
+            scoreAcumulado += 0.50 * qualScore + 0.30 * rankScore + 0.20 * chipDelta;
+        }
+
+        return scoreAcumulado / matches;
+    }
+
+    private static bool EvaluarGateHeldOut(double[] candidato, double[] campeon, bool esFI, EstadoLiga estado, Random rng, out double edge)
+    {
+        int mesasPrueba = 40;
+        int seedHeldOut = rng.Next();
+        var diffs = new double[mesasPrueba];
+
+        Parallel.For(0, mesasPrueba, m =>
+        {
+            var rngM = new Random(seedHeldOut + m * 79);
+            int nPlayers = rngM.Next(4, 7);
+            int qualifiers = Math.Min(3, nPlayers - 1);
+
+            IPokerAgent agCand = esFI ? (IPokerAgent)new FI(candidato, SimsFijasFI) : new jackpot(candidato, SimsFijasJackpot);
+            IPokerAgent agChamp = esFI ? (IPokerAgent)new FI(campeon, SimsFijasFI) : new jackpot(campeon, SimsFijasJackpot);
+
+            var mesa = new PokerTable(GameConfig.Training(seed: rngM.Next()));
+            var asientos = new List<(string Nombre, IPokerAgent Agente)>
+            {
+                ("CAND", agCand),
+                ("CHAMP", agChamp)
+            };
+
+            for (int s = 2; s < nPlayers; s++)
+            {
+                if (rngM.NextDouble() < 0.06)
+                {
+                    asientos.Add(($"Random_{s}", new RandomAgent()));
+                }
+                else if (esFI)
+                {
+                    asientos.Add(($"JP_{s}", new jackpot(estado.CampeonJackpot, SimsFijasJackpot)));
+                }
+                else
+                {
+                    asientos.Add(($"FI_{s}", new FI(estado.CampeonFI, SimsFijasFI)));
+                }
+            }
+
+            for (int i = asientos.Count - 1; i > 0; i--)
+            {
+                int k = rngM.Next(i + 1);
+                var tmp = asientos[i];
+                asientos[i] = asientos[k];
+                asientos[k] = tmp;
+            }
+
+            foreach (var a in asientos) mesa.Seat(a.Agente, a.Nombre);
+            var match = new TableMatch(mesa, handsToPlay: 30, qualifiers: qualifiers);
+            match.PlayAll();
+
+            var stCand = match.GetStandings().First(s => s.Name == "CAND");
+            var stChamp = match.GetStandings().First(s => s.Name == "CHAMP");
+
+            double sCand = (stCand.Qualifies ? 1.0 : 0.0) + (nPlayers - stCand.Rank) / (double)nPlayers;
+            double sChamp = (stChamp.Qualifies ? 1.0 : 0.0) + (nPlayers - stChamp.Rank) / (double)nPlayers;
+
+            diffs[m] = sCand - sChamp;
+        });
+
+        double meanEdge = diffs.Average();
+        double variance = 0.0;
+        for (int i = 0; i < mesasPrueba; i++)
+        {
+            double delta = diffs[i] - meanEdge;
+            variance += delta * delta;
+        }
+        variance /= (mesasPrueba - 1);
+        double stdError = Math.Sqrt(variance / mesasPrueba);
+
+        edge = meanEdge;
+        bool pasaGate = edge > 0.012 && (stdError < 0.001 || (edge / stdError) >= 1.28);
+        return pasaGate;
+    }
+
+    private static void GuardarEstado(string ruta, EstadoLiga estado)
+    {
+        string tmp = ruta + ".tmp";
+        string json = JsonSerializer.Serialize(estado, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(tmp, json, Encoding.UTF8);
+        File.Copy(tmp, ruta, overwrite: true);
+        File.Delete(tmp);
+    }
+
+    public static void ActualizarCodigoFI(string sdkDir, double[] pesos)
+    {
+        string ruta = Path.Combine(sdkDir, "Agents", "FI.cs");
+        if (!File.Exists(ruta)) return;
+        string texto = File.ReadAllText(ruta);
+
+        int inicio = texto.IndexOf("// <AUTO-PESOS>", StringComparison.Ordinal);
+        int fin = texto.IndexOf("// </AUTO-PESOS>", StringComparison.Ordinal);
+        if (inicio < 0 || fin < 0 || fin <= inicio) return;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("// <AUTO-PESOS>");
+        sb.AppendLine("    // Region autogenerada por el laboratorio de entrenamiento. No editar a mano.");
+        sb.AppendLine($"    internal static readonly double[] ParametrosBase = new double[{pesos.Length}]");
+        sb.AppendLine("    {");
+
+        for (int i = 0; i < pesos.Length; i++)
+        {
+            if (i % 12 == 0) sb.Append("        ");
+            sb.Append(pesos[i].ToString("F4", CultureInfo.InvariantCulture));
+            if (i < pesos.Length - 1) sb.Append(", ");
+            if (i % 12 == 11 || i == pesos.Length - 1) sb.AppendLine();
+        }
+
+        sb.AppendLine("    };");
+        sb.Append("    // </AUTO-PESOS>");
+
+        string nuevoTexto = texto.Substring(0, inicio) + sb.ToString() + texto.Substring(fin + "// </AUTO-PESOS>".Length);
+        File.WriteAllText(ruta, nuevoTexto, Encoding.UTF8);
+    }
+
+    public static void ActualizarCodigoJackpot(string sdkDir, double[] parametros)
+    {
+        string ruta = Path.Combine(sdkDir, "Agents", "jackpot.cs");
+        if (!File.Exists(ruta)) return;
+        string texto = File.ReadAllText(ruta);
+
+        int inicio = texto.IndexOf("// <AUTO-PARAMS>", StringComparison.Ordinal);
+        int fin = texto.IndexOf("// </AUTO-PARAMS>", StringComparison.Ordinal);
+        if (inicio < 0 || fin < 0 || fin <= inicio) return;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("// <AUTO-PARAMS>");
+        sb.AppendLine("    // Region autogenerada por el laboratorio de entrenamiento. No editar a mano.");
+        sb.AppendLine($"    internal static readonly double[] ParametrosBase = new double[{parametros.Length}]");
+        sb.AppendLine("    {");
+
+        for (int i = 0; i < parametros.Length; i++)
+        {
+            if (i % 6 == 0) sb.Append("        ");
+            sb.Append(parametros[i].ToString("F4", CultureInfo.InvariantCulture));
+            if (i < parametros.Length - 1) sb.Append(", ");
+            if (i % 6 == 5 || i == parametros.Length - 1) sb.AppendLine();
+        }
+
+        sb.AppendLine("    };");
+        sb.Append("    // </AUTO-PARAMS>");
+
+        string nuevoTexto = texto.Substring(0, inicio) + sb.ToString() + texto.Substring(fin + "// </AUTO-PARAMS>".Length);
+        File.WriteAllText(ruta, nuevoTexto, Encoding.UTF8);
+    }
+
+    private static string EncontrarDirectorioSdk()
+    {
+        string dir = AppContext.BaseDirectory;
+        for (int i = 0; i < 6; i++)
+        {
+            if (File.Exists(Path.Combine(dir, "Agents", "FI.cs"))) return dir;
+            if (File.Exists(Path.Combine(dir, "FI", "Agents", "FI.cs"))) return Path.Combine(dir, "FI");
+            string parent = Path.GetDirectoryName(dir);
+            if (string.IsNullOrEmpty(parent) || parent == dir) break;
+            dir = parent;
+        }
+        return Directory.GetCurrentDirectory();
+    }
+
+    private static double Normal(Random rng)
+    {
+        double u1 = 1.0 - rng.NextDouble();
+        double u2 = 1.0 - rng.NextDouble();
+        return Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2);
     }
 }

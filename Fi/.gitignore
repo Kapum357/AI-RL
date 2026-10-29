@@ -4,3 +4,4 @@ obj/
 .vs/
 TestResults/
 dist/
+entrenamiento-auto/*.tmp
