@@ -1,248 +1,189 @@
-# =====================================================================================================
-# SCRIPT DE ENTRENAMIENTO NOCTURNO AUTONOMO — FI & JACKPOT (AgentsPoker SDK v0.3.0)
+# Entrenamiento nocturno autonomo de FI y jackpot (Windows, sin permisos de administrador).
+# Instala .NET 9 y MinGit en %LOCALAPPDATA% si faltan, entrena por ciclos y hace push a la rama indicada.
+# El token de GitHub solo vive en memoria: se pasa a git por variables de entorno del proceso.
 #
-# Disenado para ejecutarse en computadores de la universidad (Windows, sin permisos de administrador).
-# - Instala .NET 9 SDK y MinGit portable en AppData si no existen.
-# - Evita la suspension o bloqueo del equipo durante la ejecucion.
-# - Solicita tu token de GitHub de forma oculta en memoria (nunca se escribe en disco).
-# - Ejecuta la co-evolucion en ciclos con checkpoints y push automatico a la rama mejoras-fi.
-#
-# Uso directo en PowerShell:
-#   .\entrenar-auto.ps1
-#   .\entrenar-auto.ps1 -Horas 10
-# =====================================================================================================
+# Uso:   .\entrenar-auto.ps1 -Horas 8
+# Si se ejecuta fuera del repo, lo clona en %LOCALAPPDATA%\FI-Entrenamiento.
 
 [CmdletBinding()]
 param(
     [double]$Horas = 0,
     [string]$Rama = "mejoras-fi",
-    [string]$RepoUrl = "https://github.com/Kapum357/AI-RL.git"
+    [string]$RepoUrl = "https://github.com/Kapum357/AI-RL.git",
+    [double]$CicloMin = 60
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-Write-Host "=================================================================" -ForegroundColor Cyan
-Write-Host "  ENTRENAMIENTO AUTONOMO NOCTURNO — AGENTES POKER (FI & JACKPOT)" -ForegroundColor Cyan
-Write-Host "=================================================================" -ForegroundColor Cyan
-Write-Host ""
+function Info($m) { Write-Host $m -ForegroundColor Cyan }
+function Ok($m)   { Write-Host $m -ForegroundColor Green }
+function Warn($m) { Write-Host $m -ForegroundColor Yellow }
+function Fail($m) { Write-Host $m -ForegroundColor Red }
 
-# 1. Solicitar Horas si no se especifico por parametro
+# Git imprime progreso por stderr: se ignora y se valida solo el codigo de salida.
+function Git {
+    & git @args 2>&1 | ForEach-Object { Write-Host $_ }
+    return $LASTEXITCODE
+}
+
+Info "Entrenamiento autonomo FI + jackpot"
+
 if ($Horas -le 0) {
-    $horasInput = Read-Host "Ingresa la duracion del entrenamiento en horas [por defecto: 8]"
-    if ([string]::IsNullOrWhiteSpace($horasInput) -or -not [double]::TryParse($horasInput, [ref]$Horas)) {
-        $Horas = 8.0
-    }
+    $entrada = Read-Host "Duracion en horas [8]"
+    if (-not [double]::TryParse($entrada, [ref]$Horas) -or $Horas -le 0) { $Horas = 8 }
 }
-Write-Host "Duracion configurada: $Horas horas" -ForegroundColor Green
+Ok "Duracion: $Horas h | Ciclo: $CicloMin min | Rama: $Rama"
 
-# 2. Solicitar Token de GitHub de forma segura (pantalla oculta)
-Write-Host ""
-Write-Host "Introduce tu GitHub Personal Access Token (PAT):" -ForegroundColor Yellow
-Write-Host "(Se mantendra unicamente en memoria RAM durante la sesion. Nunca se guarda en disco)." -ForegroundColor DarkGray
-$secToken = Read-Host -AsSecureString "Token PAT"
+# --- Token (solo memoria) ---
+$sec = Read-Host -AsSecureString "GitHub token (fine-grained, solo este repo, Contents: write)"
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+$Token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+$sec = $null
+if ([string]::IsNullOrWhiteSpace($Token)) { Fail "Se necesita un token."; exit 1 }
 
-if (-not $secToken) {
-    Write-Host "[Error] Se requiere un token de GitHub para clonar/pushear el repo privado." -ForegroundColor Red
-    exit 1
+$basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$Token"))
+$env:GIT_CONFIG_COUNT = "1"
+$env:GIT_CONFIG_KEY_0 = "http.extraHeader"
+$env:GIT_CONFIG_VALUE_0 = "Authorization: Basic $basic"
+$env:GIT_TERMINAL_PROMPT = "0"
+
+# --- Evitar suspension mientras corre ---
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class FiPower {
+    [DllImport("kernel32.dll")]
+    public static extern uint SetThreadExecutionState(uint flags);
 }
-
-$bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secToken)
-$Token = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
-[System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-$secToken = $null
-
-$pair = "x-access-token:$Token"
-$b64Auth = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes($pair))
-
-# 3. Evitar suspension del equipo (Windows API)
-try {
-    Add-Type -TypeDefinition @"
-    using System;
-    using System.Runtime.InteropServices;
-    public class WinPowerKeepAlive {
-        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        public static extern uint SetThreadExecutionState(uint esFlags);
-    }
-"@
-    # ES_CONTINUOUS (0x80000000) | ES_SYSTEM_REQUIRED (0x00000001) | ES_AWAYMODE_REQUIRED (0x00000040)
-    [WinPowerKeepAlive]::SetThreadExecutionState(0x80000000 -bor 0x00000001 -bor 0x00000040) | Out-Null
-    Write-Host "[Energia] Modo suspension desactivado para este proceso." -ForegroundColor Green
-} catch {
-    Write-Host "[Aviso] No se pudo invocar SetThreadExecutionState; continuando normalmente." -ForegroundColor DarkGray
-}
-
-# 4. Verificar o instalar Git portable si falta
-$gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
-if (-not $gitCmd) {
-    $mingitDir = Join-Path $env:LOCALAPPDATA "mingit"
-    $mingitExe = Join-Path $mingitDir "cmd\git.exe"
-    if (-not (Test-Path $mingitExe)) {
-        Write-Host "[Dependencias] Descargando MinGit portable en AppData..." -ForegroundColor Yellow
-        $zipMinGit = Join-Path $env:TEMP "mingit.zip"
-        $urlMinGit = "https://github.com/git-for-windows/git/releases/download/v2.48.1.windows.1/MinGit-2.48.1-64-bit.zip"
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $urlMinGit -OutFile $zipMinGit -UseBasicParsing
-        Expand-Archive -Path $zipMinGit -DestinationPath $mingitDir -Force
-        Remove-Item $zipMinGit -Force
-    }
-    $env:PATH = "$mingitDir\cmd;$env:PATH"
-    Write-Host "[Dependencias] MinGit listo en $mingitDir" -ForegroundColor Green
-} else {
-    Write-Host "[Dependencias] Git detectado en el sistema." -ForegroundColor Green
-}
-
-# 5. Verificar o instalar .NET 9 SDK (user-level sin admin)
-$hasDotNet9 = $false
-try {
-    $sdks = dotnet --list-sdks 2>$null
-    if ($sdks -match "(^|\n)(9\.|10\.)") {
-        $hasDotNet9 = $true
-    }
-} catch { }
-
-if (-not $hasDotNet9) {
-    $localDotnet = Join-Path $env:LOCALAPPDATA "dotnet"
-    $localDotnetExe = Join-Path $localDotnet "dotnet.exe"
-    if (Test-Path $localDotnetExe) {
-        $env:DOTNET_ROOT = $localDotnet
-        $env:PATH = "$localDotnet;$env:PATH"
-    } else {
-        Write-Host "[Dependencias] Instalando .NET 9 SDK (nivel usuario en AppData)..." -ForegroundColor Yellow
-        $scriptInstall = Join-Path $env:TEMP "dotnet-install.ps1"
-        Invoke-WebRequest -Uri "https://dot.net/v1/dotnet-install.ps1" -OutFile $scriptInstall -UseBasicParsing
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $scriptInstall -Channel 9.0 -InstallDir $localDotnet
-        Remove-Item $scriptInstall -Force
-        $env:DOTNET_ROOT = $localDotnet
-        $env:PATH = "$localDotnet;$env:PATH"
-    }
-    Write-Host "[Dependencias] .NET 9 SDK configurado en $localDotnet" -ForegroundColor Green
-} else {
-    Write-Host "[Dependencias] .NET 9/10 SDK detectado en el sistema." -ForegroundColor Green
-}
-
-# 6. Ubicar o clonar el repositorio
-$repoDir = $null
-$posibleRaiz = $PSScriptRoot
-if (Test-Path (Join-Path $posibleRaiz "FI\Agents\FI.cs")) {
-    $repoDir = $posibleRaiz
-} elseif (Test-Path (Join-Path $posibleRaiz "..\Agents\FI.cs")) {
-    $repoDir = (Resolve-Path (Join-Path $posibleRaiz "..")).Path
-    if (Test-Path (Join-Path $repoDir "..\FI\Agents\FI.cs")) {
-        $repoDir = (Resolve-Path (Join-Path $repoDir "..")).Path
-    }
-}
-
-if (-not $repoDir) {
-    $repoDir = Join-Path $env:LOCALAPPDATA "FI-Entrenamiento"
-    if (-not (Test-Path (Join-Path $repoDir ".git"))) {
-        Write-Host "[Git] Clonando repositorio en $repoDir..." -ForegroundColor Yellow
-        git -c http.extraHeader="AUTHORIZATION: basic $b64Auth" clone --branch $Rama $RepoUrl $repoDir
-    }
-}
-
-Set-Location $repoDir
-$fiDir = Join-Path $repoDir "FI"
-if (-not (Test-Path $fiDir)) { $fiDir = $repoDir }
-
-Write-Host "[Workspace] Directorio activo: $repoDir" -ForegroundColor Green
-
-# 7. Configurar branch
-try {
-    git -c http.extraHeader="AUTHORIZATION: basic $b64Auth" fetch origin $Rama 2>$null
-    git checkout $Rama 2>$null
-    git -c http.extraHeader="AUTHORIZATION: basic $b64Auth" pull --rebase origin $Rama 2>$null
-    Write-Host "[Git] Sincronizado sobre rama '$Rama'." -ForegroundColor Green
-} catch {
-    Write-Host "[Aviso] Rama '$Rama' inicializada localmente." -ForegroundColor DarkGray
-}
-
-# 8. Compilacion previa de verificacion
-Write-Host ""
-Write-Host "[Compilacion] Compilando solucion AgentsPoker.Sdk.sln..." -ForegroundColor Yellow
-dotnet build "$fiDir\AgentsPoker.Sdk.sln" -c Release --nologo -v q
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "[Error] La solucion no compilo correctamente." -ForegroundColor Red
-    exit 1
-}
-Write-Host "[Compilacion] OK!" -ForegroundColor Green
-
-# 9. Bucle de entrenamiento por ciclos con checkpoints y push a GitHub
-$tiempoInicio = [System.Diagnostics.Stopwatch]::StartNew()
-$minutosTotalesMeta = $Horas * 60.0
-$minutosPorCiclo = 60.0 # Guardar y pushear cada 60 minutos
-$ciclo = 0
-
-Write-Host ""
-Write-Host ">>> ARRANCANDO BUCLE DE ENTRENAMIENTO ($Horas horas) <<<" -ForegroundColor Cyan
-Write-Host ""
+'@
+# ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+[void][FiPower]::SetThreadExecutionState([uint32]2147483649)
 
 try {
-    while ($tiempoInicio.Elapsed.TotalMinutes -lt $minutosTotalesMeta) {
+    # --- Git ---
+    $gitOk = $false
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        $v = (& git --version) -replace '[^\d\.]', ''
+        $partes = $v.Split('.')
+        if ([int]$partes[0] -gt 2 -or ([int]$partes[0] -eq 2 -and [int]$partes[1] -ge 31)) { $gitOk = $true }
+    }
+    if (-not $gitOk) {
+        $mg = Join-Path $env:LOCALAPPDATA "mingit"
+        if (-not (Test-Path (Join-Path $mg "cmd\git.exe"))) {
+            Warn "Descargando MinGit portable..."
+            $zip = Join-Path $env:TEMP "mingit.zip"
+            Invoke-WebRequest -Uri "https://github.com/git-for-windows/git/releases/download/v2.48.1.windows.1/MinGit-2.48.1-64-bit.zip" -OutFile $zip -UseBasicParsing
+            Expand-Archive -Path $zip -DestinationPath $mg -Force
+            Remove-Item $zip -Force
+        }
+        $env:PATH = "$mg\cmd;$env:PATH"
+    }
+    Ok "git: $(& git --version)"
+
+    # --- .NET ---
+    $dotnetOk = $false
+    if (Get-Command dotnet -ErrorAction SilentlyContinue) {
+        if ((& dotnet --list-sdks) -match '^(9|10)\.') { $dotnetOk = $true }
+    }
+    if (-not $dotnetOk) {
+        $dn = Join-Path $env:LOCALAPPDATA "dotnet"
+        if (-not (Test-Path (Join-Path $dn "dotnet.exe"))) {
+            Warn "Instalando .NET 9 SDK en $dn ..."
+            $ins = Join-Path $env:TEMP "dotnet-install.ps1"
+            Invoke-WebRequest -Uri "https://dot.net/v1/dotnet-install.ps1" -OutFile $ins -UseBasicParsing
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $ins -Channel 9.0 -InstallDir $dn
+            Remove-Item $ins -Force
+        }
+        $env:DOTNET_ROOT = $dn
+        $env:PATH = "$dn;$env:PATH"
+    }
+    $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
+    $env:DOTNET_NOLOGO = "1"
+    Ok "dotnet: $(& dotnet --version)"
+
+    # --- Repo ---
+    $repo = $null
+    if ($PSScriptRoot) {
+        Push-Location $PSScriptRoot
+        $top = (& git rev-parse --show-toplevel 2>$null)
+        Pop-Location
+        if ($LASTEXITCODE -eq 0 -and $top) { $repo = (Resolve-Path $top).Path }
+    }
+    if (-not $repo) {
+        $repo = Join-Path $env:LOCALAPPDATA "FI-Entrenamiento"
+        if (-not (Test-Path (Join-Path $repo ".git"))) {
+            Warn "Clonando $RepoUrl en $repo ..."
+            if ((Git clone --branch $Rama $RepoUrl $repo) -ne 0) { Fail "No se pudo clonar (revisa el token)."; exit 1 }
+        }
+    }
+    Set-Location $repo
+
+    if ((Git fetch origin $Rama) -ne 0) { Fail "fetch fallo (revisa token y permisos)."; exit 1 }
+    if ((Git checkout $Rama) -ne 0) { Fail "No se pudo cambiar a $Rama."; exit 1 }
+    if ((Git pull --rebase --autostash origin $Rama) -ne 0) { Fail "pull --rebase fallo; resuelve a mano."; exit 1 }
+
+    $sdk = Join-Path $repo "FI"
+    if (-not (Test-Path (Join-Path $sdk "Agents\FI.cs"))) { $sdk = Join-Path $repo "Fi" }
+    if (-not (Test-Path (Join-Path $sdk "Agents\FI.cs"))) { Fail "No encuentro Agents\FI.cs en el repo."; exit 1 }
+    Ok "SDK: $sdk"
+
+    Info "Compilando..."
+    & dotnet build (Join-Path $sdk "AgentsPoker.Sdk.sln") -c Release --nologo -v q
+    if ($LASTEXITCODE -ne 0) { Fail "La solucion no compila."; exit 1 }
+
+    $sim = Join-Path $sdk "tools\AgentsPoker.Sim"
+    $ent = Join-Path $sdk "Entrenamiento"
+    $fi = Join-Path $sdk "Agents\FI.cs"
+    $jp = Join-Path $sdk "Agents\jackpot.cs"
+    $id = @("-c", "user.name=FI Auto-Train", "-c", "user.email=fi-autotrain@users.noreply.github.com")
+
+    function Publicar($mensaje) {
+        & git add -- $fi $jp (Join-Path $sdk "entrenamiento-auto") 2>&1 | Out-Null
+        & git diff --cached --quiet
+        if ($LASTEXITCODE -eq 0) { Warn "Sin cambios que publicar."; return }
+        [void](Git @id commit -m $mensaje)
+        if ((Git push origin $Rama) -ne 0) {
+            Warn "Push rechazado; reintentando tras rebase..."
+            [void](Git pull --rebase --autostash origin $Rama)
+            if ((Git push origin $Rama) -ne 0) { Fail "Push fallo; el commit queda local." ; return }
+        }
+        Ok "Push OK -> $Rama"
+    }
+
+    # --- Bucle por ciclos ---
+    $reloj = [Diagnostics.Stopwatch]::StartNew()
+    $meta = $Horas * 60
+    $ciclo = 0
+    while ($reloj.Elapsed.TotalMinutes -lt $meta - 0.5) {
         $ciclo++
-        $minutosRestantes = $minutosTotalesMeta - $tiempoInicio.Elapsed.TotalMinutes
-        $minutosEsteCiclo = [Math.Min]($minutosPorCiclo, $minutosRestantes)
-        if ($minutosEsteCiclo -le 0.5) { break }
+        $restante = $meta - $reloj.Elapsed.TotalMinutes
+        $min = [Math]::Min($CicloMin, $restante)
+        Info "--- Ciclo $ciclo : $([Math]::Round($min,1)) min (quedan $([Math]::Round($restante/60,1)) h) ---"
 
-        Write-Host "--- Ciclo $ciclo: $minutosEsteCiclo min (Restante total: $([Math]::Round($minutosRestantes / 60.0, 1)) h) ---" -ForegroundColor Yellow
+        & dotnet run -c Release --no-build --project $ent -- --auto --minutos $min --checkpoint-min $CicloMin --reanudar
+        if ($LASTEXITCODE -ne 0) { Fail "El entrenador termino con error ($LASTEXITCODE); no se publica este ciclo."; continue }
 
-        # Ejecutar auto-entrenamiento
-        dotnet run -c Release --project "$fiDir\Entrenamiento" -- --auto --minutos $minutosEsteCiclo --checkpoint-min 60 --reanudar
-
-        # Validacion del SDK (reglas del torneo)
-        Write-Host "[Validacion] Verificando reglas del torneo con AgentsPoker.Sim..." -ForegroundColor DarkGray
-        dotnet run -c Release --project "$fiDir\tools\AgentsPoker.Sim" -- check "$fiDir\Agents\FI.cs" "$fiDir\Agents\jackpot.cs"
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "[Validacion] OK. Realizando commit y push de checkpoint..." -ForegroundColor Green
-
-            # Commit y Push
-            git add "$fiDir\Agents\FI.cs" "$fiDir\Agents\jackpot.cs" "$fiDir\entrenamiento-auto"
-            $diffCheck = git status --porcelain
-            if (-not [string]::IsNullOrWhiteSpace($diffCheck)) {
-                $mensajeCommit = "Auto-train checkpoint ciclo $ciclo ($([Math]::Round($tiempoInicio.Elapsed.TotalHours, 1))h / $Horas h)"
-                git commit -m $mensajeCommit
-                git -c http.extraHeader="AUTHORIZATION: basic $b64Auth" push origin $Rama
-                Write-Host "[Push] Avance enviado a GitHub en rama '$Rama' con exito." -ForegroundColor Green
-            } else {
-                Write-Host "[Push] Sin cambios pendientes para este ciclo." -ForegroundColor DarkGray
-            }
+        $chk = & dotnet run -c Release --no-build --project $sim -- check $fi $jp 2>&1 | Out-String
+        if ($chk -match 'OK\s+FI\.cs' -and $chk -match 'OK\s+jackpot\.cs') {
+            Publicar "Auto-train ciclo $ciclo ($([Math]::Round($reloj.Elapsed.TotalHours,1)) h de $Horas h)"
         } else {
-            Write-Host "[Aviso] Fallo check de reglas; no se realizo push de este ciclo." -ForegroundColor Red
+            Fail "check fallo; no se publica este ciclo."
+            Write-Host $chk
         }
-
-        Write-Host ""
     }
-} finally {
-    # 10. Torneo final de evaluacion y reporte
-    Write-Host ""
-    Write-Host "=== FINALIZACION DE JORNADA ===" -ForegroundColor Cyan
-    try {
-        Write-Host "[Bench] Ejecutando torneo de verificacion rapido..." -ForegroundColor Yellow
-        dotnet run -c Release --project "$fiDir\tools\AgentsPoker.Sim" -- tournament --matches 100 --tables 5
-    } catch { }
 
-    # Push final si quedaron cambios
-    try {
-        git add "$fiDir\Agents\FI.cs" "$fiDir\Agents\jackpot.cs" "$fiDir\entrenamiento-auto"
-        $diffCheck = git status --porcelain
-        if (-not [string]::IsNullOrWhiteSpace($diffCheck)) {
-            $mensajeCommit = "Auto-train FINAL: $([Math]::Round($tiempoInicio.Elapsed.TotalHours, 1))h completadas"
-            git commit -m $mensajeCommit
-            git -c http.extraHeader="AUTHORIZATION: basic $b64Auth" push origin $Rama
-            Write-Host "[Push] Commit final enviado exitosamente a '$Rama'." -ForegroundColor Green
-        }
-    } catch { }
-
-    # Limpieza estricta de credenciales en memoria
+    Info "Resumen final"
+    foreach ($a in @("FI", "jackpot")) {
+        & dotnet run -c Release --no-build --project $sim -- bench --agent $a --builtin "Station*1" --builtin "Raiser*1" --builtin "Random*1" --matches 100 --fast
+    }
+    Publicar "Auto-train FINAL: $([Math]::Round($reloj.Elapsed.TotalHours,1)) h"
+}
+finally {
+    Remove-Item Env:GIT_CONFIG_COUNT, Env:GIT_CONFIG_KEY_0, Env:GIT_CONFIG_VALUE_0 -ErrorAction SilentlyContinue
     $Token = $null
-    $b64Auth = $null
-    [System.GC]::Collect()
-
-    # Restaurar estado de energia
-    try {
-        [WinPowerKeepAlive]::SetThreadExecutionState(0x80000000) | Out-Null
-    } catch { }
-
-    Write-Host ""
-    Write-Host "Jornada completada con exito. Credenciales eliminadas de memoria." -ForegroundColor Green
+    $basic = $null
+    [void][FiPower]::SetThreadExecutionState([uint32]2147483648)
+    Ok "Credenciales eliminadas de la memoria. Fin."
 }
