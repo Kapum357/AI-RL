@@ -11,7 +11,8 @@ param(
     [double]$Horas = 0,
     [string]$Rama = "mejoras-fi",
     [string]$RepoUrl = "https://github.com/Kapum357/AI-RL.git",
-    [double]$CicloMin = 60
+    [double]$CicloMin = 60,
+    [string]$Token = $env:GITHUB_TOKEN
 )
 
 $ErrorActionPreference = "Continue"
@@ -25,13 +26,11 @@ function Ok($m)   { Write-Host $m -ForegroundColor Green }
 function Warn($m) { Write-Host $m -ForegroundColor Yellow }
 function Fail($m) { Write-Host $m -ForegroundColor Red }
 
+$gitApp = (Get-Command -CommandType Application git -ErrorAction SilentlyContinue | Select-Object -First 1)
+$script:gitBin = if ($gitApp) { $gitApp.Source } else { "git" }
+
 function RunGit {
-    $cmd = (Get-Command -CommandType Application git -ErrorAction SilentlyContinue)
-    if ($cmd) {
-        & $cmd.Source @args 2>&1 | ForEach-Object { Write-Host $_ }
-    } else {
-        & git @args 2>&1 | ForEach-Object { Write-Host $_ }
-    }
+    & $script:gitBin @args 2>&1 | ForEach-Object { Write-Host $_ }
     return $LASTEXITCODE
 }
 
@@ -44,11 +43,15 @@ if ($Horas -le 0) {
 Ok "Duracion: $Horas h | Ciclo: $CicloMin min | Rama: $Rama"
 
 # --- Token (solo memoria) ---
-$sec = Read-Host -AsSecureString "GitHub token (fine-grained, solo este repo, Contents: write)"
-$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
-$Token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-$sec = $null
+if ([string]::IsNullOrWhiteSpace($Token)) {
+    $sec = Read-Host -AsSecureString "GitHub token (fine-grained, solo este repo, Contents: write)"
+    if ($sec) {
+        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+        $Token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        $sec = $null
+    }
+}
 if ([string]::IsNullOrWhiteSpace($Token)) { Fail "Se requiere un token de GitHub."; exit 1 }
 
 $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$Token"))
@@ -144,7 +147,7 @@ try {
     $repo = $null
     if ($PSScriptRoot) {
         Push-Location $PSScriptRoot
-        $top = (& git rev-parse --show-toplevel 2>$null)
+        $top = (& $script:gitBin rev-parse --show-toplevel 2>$null)
         Pop-Location
         if ($LASTEXITCODE -eq 0 -and $top) { $repo = (Resolve-Path $top).Path }
     }
@@ -178,8 +181,8 @@ try {
     $id = @("-c", "user.name=FI Auto-Train", "-c", "user.email=fi-autotrain@users.noreply.github.com")
 
     function Publicar($mensaje) {
-        & git add -- $fi $jp (Join-Path $sdk "entrenamiento-auto") 2>&1 | Out-Null
-        & git diff --cached --quiet
+        & $script:gitBin add -- $fi $jp (Join-Path $sdk "entrenamiento-auto") 2>&1 | Out-Null
+        & $script:gitBin diff --cached --quiet
         if ($LASTEXITCODE -eq 0) { Warn "Sin cambios para publicar."; return }
         [void](RunGit @id commit -m $mensaje)
         if ((RunGit push origin $Rama) -ne 0) {
