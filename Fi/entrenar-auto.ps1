@@ -25,8 +25,13 @@ function Ok($m)   { Write-Host $m -ForegroundColor Green }
 function Warn($m) { Write-Host $m -ForegroundColor Yellow }
 function Fail($m) { Write-Host $m -ForegroundColor Red }
 
-function Git {
-    & git @args 2>&1 | ForEach-Object { Write-Host $_ }
+function RunGit {
+    $cmd = (Get-Command -CommandType Application git -ErrorAction SilentlyContinue)
+    if ($cmd) {
+        & $cmd.Source @args 2>&1 | ForEach-Object { Write-Host $_ }
+    } else {
+        & git @args 2>&1 | ForEach-Object { Write-Host $_ }
+    }
     return $LASTEXITCODE
 }
 
@@ -147,14 +152,14 @@ try {
         $repo = Join-Path $userBaseDir "FI-Entrenamiento"
         if (-not (Test-Path (Join-Path $repo ".git"))) {
             Warn "Clonando $RepoUrl en $repo ..."
-            if ((Git clone --branch $Rama $RepoUrl $repo) -ne 0) { Fail "No se pudo clonar el repositorio."; exit 1 }
+            if ((RunGit clone --branch $Rama $RepoUrl $repo) -ne 0) { Fail "No se pudo clonar el repositorio."; exit 1 }
         }
     }
     Set-Location $repo
 
-    if ((Git fetch origin $Rama) -ne 0) { Fail "fetch fallo (verifica el token)."; exit 1 }
-    if ((Git checkout $Rama) -ne 0) { Fail "No se pudo cambiar a la rama $Rama."; exit 1 }
-    if ((Git pull --rebase --autostash origin $Rama) -ne 0) { Fail "pull --rebase fallo; resuelve conflictos pendientes."; exit 1 }
+    if ((RunGit fetch origin $Rama) -ne 0) { Fail "fetch fallo (verifica el token)."; exit 1 }
+    if ((RunGit checkout $Rama) -ne 0) { Fail "No se pudo cambiar a la rama $Rama."; exit 1 }
+    if ((RunGit pull --rebase --autostash origin $Rama) -ne 0) { Fail "pull --rebase fallo; resuelve conflictos pendientes."; exit 1 }
 
     $sdk = Join-Path $repo "Fi"
     if (-not (Test-Path (Join-Path $sdk "Agents/FI.cs"))) { $sdk = Join-Path $repo "FI" }
@@ -176,11 +181,11 @@ try {
         & git add -- $fi $jp (Join-Path $sdk "entrenamiento-auto") 2>&1 | Out-Null
         & git diff --cached --quiet
         if ($LASTEXITCODE -eq 0) { Warn "Sin cambios para publicar."; return }
-        [void](Git @id commit -m $mensaje)
-        if ((Git push origin $Rama) -ne 0) {
+        [void](RunGit @id commit -m $mensaje)
+        if ((RunGit push origin $Rama) -ne 0) {
             Warn "Push rechazado; sincronizando cambios remotos..."
-            [void](Git pull --rebase --autostash origin $Rama)
-            if ((Git push origin $Rama) -ne 0) { Fail "Push fallo; los cambios quedan en el commit local."; return }
+            [void](RunGit pull --rebase --autostash origin $Rama)
+            if ((RunGit push origin $Rama) -ne 0) { Fail "Push fallo; los cambios quedan en el commit local."; return }
         }
         Ok "Push exitoso -> $Rama"
     }
