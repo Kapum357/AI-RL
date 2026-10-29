@@ -917,6 +917,7 @@ public static class CoEvolutionEngine
         for (int i = 0; i < 6; i++)
         {
             if (File.Exists(Path.Combine(dir, "Agents", "FI.cs"))) return dir;
+            if (File.Exists(Path.Combine(dir, "Fi", "Agents", "FI.cs"))) return Path.Combine(dir, "Fi");
             if (File.Exists(Path.Combine(dir, "FI", "Agents", "FI.cs"))) return Path.Combine(dir, "FI");
             string parent = Path.GetDirectoryName(dir);
             if (string.IsNullOrEmpty(parent) || parent == dir) break;
