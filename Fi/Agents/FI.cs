@@ -1,39 +1,17 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using AgentsPoker.Core;
 
 /// <summary>
-/// FI — Agente autonomo hibrido para Limit Texas Hold'em 6-Max (AgentsPoker SDK v0.3.0).
-/// Arquitectura DDD autocontenida en un unico archivo C# 9 / .NET Standard 2.1:
-///   1. Blueprint Preflop Isomorfico (169 clases de equivalencia, cero open-limp, Concepto de Brecha).
-///   2. Estado de Creencia Bayesiano (Belief State) en 30 manos via IHandObserver.OnHandEnd.
-///   3. Motor Monte Carlo ponderado por rangos + Busqueda de Quietud (Quiescence Search, Russell & Norvig)
-///      + Equidad Backdoor (4.2%) y Realizacion de Equidad Posicional (IP vs OOP).
-///   4. Red Neuronal de Valor (MLP 16->12->3) con pesos static readonly entrenados offline via
-///      Double Q-Learning y Trazas de Elegibilidad Holandesas TD(lambda) (Sutton & Barto) + Self-Play APU.
-///   5. Controlador de Supervivencia Top-3 (ICM de 30 manos y proteccion de desempate StackHistory).
+/// FI — Agente autonomo hibrido para Limit Texas Hold'em 6-Max (AgentsPoker SDK v0.3.0)
 /// </summary>
 public sealed class FI : IPokerAgent, IHandObserver
 {
     // Presupuesto estricto bajo reloj: corte suave en 180 ms y corte duro en 220 ms (meta < 300 ms en bench, limite 1000 ms en Arena Unity/Mono).
     private const int PresupuestoSimulacionMs = 175;
-    private const int PresupuestoMaximoMs = 220;
-    private const int MaxSimulaciones = 14000;
-    private const int MinSimulaciones = 280;
-    private const int IntentosRechazo = 6;
-    // Apuestas por fold equity: descuento de confianza sobre la tasa de fold estimada y margen minimo en ciegas grandes.
-    private const double FactorConfianzaFold = 0.90;
-    private const double MargenFoldEquityBb = 0.25;
-    private const int MinMuestrasFold = 3;
-    private const bool FarolEnRiver = true;
 
-    // Los umbrales de apertura, 3-bet, call y raise viven en ParametrosBase (region AUTO-PESOS).
-    private const int ManoInicioRectaFinal = 16;    // desde que mano se activa el control de supervivencia Top-3
-
-    // Instancia propia de generador pseudoaleatorio (sin estado compartido entre instancias).
     private readonly Random _rng = new Random(20261016);
-    private string _miNombre = "FI";
 
     // Mapa de perfiles de oponentes indexado por PlayerNames[seat] (invariante a rotaciones de asiento).
     private readonly Dictionary<string, PerfilRival> _perfiles = new Dictionary<string, PerfilRival>(StringComparer.Ordinal);
@@ -119,10 +97,8 @@ public sealed class FI : IPokerAgent, IHandObserver
     // Declarado despues de ParametrosBase (los inicializadores static se ejecutan en orden textual).
     private static readonly double[] PercentilPreflop169 = CalcularPercentilesPreflop();
 
-
     /// <summary>
-    /// Entidad de Dominio: Estado de Creencia Bayesiano (Belief State) de un oponente.
-    /// Emplea suavizado de Laplace/Dirichlet para converger dentro de la ventana corta de 30 manos por mesa.
+    /// Entidad de Dominio: Estado de Creencia Bayesiano (Belief State) de un oponente en la mesa.
     /// </summary>
     private sealed class PerfilRival
     {
@@ -157,8 +133,7 @@ public sealed class FI : IPokerAgent, IHandObserver
     }
 
     /// <summary>
-    /// Value Object: lectura de un rival activo en la mano actual (perfil + acciones de esta mano).
-    /// Alimenta el muestreo ponderado del Monte Carlo ("Chance I'm Beat" condicionado a sus acciones).
+    /// Value Object: lectura de un rival activo en la mano actual para el muestreo de Monte Carlo.
     /// </summary>
     private struct LecturaRival
     {
@@ -176,99 +151,263 @@ public sealed class FI : IPokerAgent, IHandObserver
         public int PagosPostflop;
     }
 
-    /// <summary>
-    /// Value Object: Contexto tactico y de supervivencia Top-3 en la mesa actual.
-    /// </summary>
-    private struct ContextoTorneo
-    {
-        public int RivalesActivos;
-        public int JugadoresConFichas;
-        public int MiPuestoActual;
-        public int CuposClasificacion;
-        public double MargenSobreBurbujaBb;
-        public double PresionBurbuja;
-        public double ProgresoMesa;
-        public bool EnZonaSeguraFinal;
-        public bool NecesitaRemontar;
-        public bool EstoyEnPosicion;
-        public double PosicionNorm;
-    }
-
-    public void Initialize(string agentName)
-    {
-        if (!string.IsNullOrEmpty(agentName))
-        {
-            _miNombre = agentName;
-        }
-        _perfiles.Clear();
-    }
+    public void Initialize(string agentName) => _perfiles.Clear();
 
     public ActionType GetAction(PlayerObservation o)
     {
         var reloj = Stopwatch.StartNew();
         try
         {
-            if (o == null || o.HoleCards == null || o.HoleCards.Count < 2)
+            if (o == null || o.HoleCards == null || o.HoleCards.Count < 2) return ActionType.CALL;
+
+            // 1. Analisis de contexto de torneo (ICM y burbuja)
+            int conFichas = 0, mejorStackQueYo = 0;
+            int totalMiStackEfectivo = o.MyStack + o.MyCommittedThisHand;
+            int[] stacksMesa = new int[10];
+            int nSeats = o.Players != null ? o.Players.Count : 0;
+            for (int i = 0; i < nSeats; i++)
             {
+                PublicPlayerState ps = o.Players[i];
+                if (ps == null) continue;
+                int stackTotal = ps.Stack + ps.CommittedThisHand;
+                if (stackTotal > 0 || ps.IsInHand)
+                {
+                    stacksMesa[conFichas++] = stackTotal;
+                    if (ps.Seat != o.Seat && stackTotal > totalMiStackEfectivo) mejorStackQueYo++;
+                }
+            }
+            int cuposClasificacion = Math.Max(1, Math.Min(3, Math.Max(2, conFichas) - 1));
+            for (int i = 0; i < conFichas - 1; i++)
+                for (int j = i + 1; j < conFichas; j++)
+                    if (stacksMesa[j] > stacksMesa[i])
+                        (stacksMesa[i], stacksMesa[j]) = (stacksMesa[j], stacksMesa[i]);
+
+            int idxBurbuja = Math.Min(conFichas - 1, cuposClasificacion);
+            int stackCorte = conFichas > cuposClasificacion ? stacksMesa[idxBurbuja] : 0;
+            double margenSobreBurbujaBb = (totalMiStackEfectivo - stackCorte) / (double)Math.Max(1, o.BigBlind);
+            double progresoMesa = Clamp01(o.HandNumber / 30.0);
+            bool rectaFinal = o.HandNumber >= 16;
+            bool enZonaSeguraFinal = rectaFinal && (mejorStackQueYo + 1) <= cuposClasificacion && margenSobreBurbujaBb >= 12.0;
+            bool necesitaRemontar = rectaFinal && (mejorStackQueYo + 1) > cuposClasificacion && margenSobreBurbujaBb < 0.0;
+            double presionBurbuja = enZonaSeguraFinal ? 1.0 : (necesitaRemontar ? -1.0 : Clamp(margenSobreBurbujaBb / 40.0, -0.8, 0.8));
+
+            int n = Math.Max(2, nSeats);
+            double posicionNorm = o.Seat == o.ButtonSeat ? 1.0 : Clamp01(((o.Seat - o.ButtonSeat + n) % n) / (double)Math.Max(1, n - 1));
+
+            bool estoyEnPosicion = o.Seat == o.ButtonSeat;
+            if (!estoyEnPosicion && o.Players != null)
+            {
+                int miOrden = o.Seat == o.ButtonSeat ? nSeats : (o.Seat - o.ButtonSeat + nSeats) % nSeats;
+                estoyEnPosicion = true;
+                for (int i = 0; i < nSeats; i++)
+                {
+                    PublicPlayerState ps = o.Players[i];
+                    if (ps == null || ps.Seat == o.Seat || !ps.IsActive) continue;
+                    int ordenRival = ps.Seat == o.ButtonSeat ? nSeats : (ps.Seat - o.ButtonSeat + nSeats) % nSeats;
+                    if (ordenRival > miOrden) { estoyEnPosicion = false; break; }
+                }
+            }
+
+            // 2. Perfil del agresor y tendencias de mesa
+            double vpipAgresor = 0.28, agresionAgresor = 0.32, foldRateMesa = 0.38;
+            string ultimoAgresor = null;
+            if (o.ActionHistory != null)
+            {
+                for (int i = o.ActionHistory.Count - 1; i >= 0; i--)
+                {
+                    ActionRecord a = o.ActionHistory[i];
+                    if (a.Seat != o.Seat && (a.Kind == ActionKind.Bet || a.Kind == ActionKind.Raise))
+                    {
+                        ultimoAgresor = a.PlayerName;
+                        break;
+                    }
+                }
+            }
+            if (!string.IsNullOrEmpty(ultimoAgresor) && _perfiles.TryGetValue(ultimoAgresor, out PerfilRival pAgresor))
+            {
+                vpipAgresor = pAgresor.Vpip;
+                agresionAgresor = pAgresor.Agresion;
+            }
+            if (o.Players != null)
+            {
+                double sumaFold = 0.0;
+                int contados = 0;
+                for (int i = 0; i < o.Players.Count; i++)
+                {
+                    PublicPlayerState ps = o.Players[i];
+                    if (ps == null || ps.Seat == o.Seat || !ps.IsActive) continue;
+                    if (!string.IsNullOrEmpty(ps.Name) && _perfiles.TryGetValue(ps.Name, out PerfilRival p))
+                    {
+                        sumaFold += p.TasaFold;
+                        if (ultimoAgresor == null) { vpipAgresor = p.Vpip; agresionAgresor = p.Agresion; }
+                    }
+                    else sumaFold += 0.38;
+                    contados++;
+                }
+                if (contados > 0) foldRateMesa = sumaFold / contados;
+            }
+
+            int rivalesActivos = Math.Max(1, o.ActivePlayerCount - 1);
+            double fuerzaPreflop = _p[IndiceMatriz169(o.HoleCards[0], o.HoleCards[1])];
+
+            // 3. Rama Preflop
+            if (o.Street == Street.Preflop || o.Board == null || o.Board.Count == 0)
+            {
+                double equidadMc = EstimarEquidadConBeliefState(o, rivalesActivos, reloj, 45);
+                double fuerzaCombinada = 0.62 * fuerzaPreflop + 0.38 * equidadMc;
+                double umbralApertura = _p[OffsetEscalares + 0] - _p[OffsetEscalares + 1] * posicionNorm;
+                if (foldRateMesa > 0.45 && posicionNorm >= 0.60) umbralApertura -= 0.05;
+                if (enZonaSeguraFinal) umbralApertura += 0.07;
+                else if (necesitaRemontar) umbralApertura -= 0.04;
+
+                if (o.BetsThisStreet <= 1)
+                {
+                    if (o.CanRaise && fuerzaPreflop >= umbralApertura) return ActionType.RAISE;
+                    if (o.ToCall == 0) return ActionType.CALL;
+                    if (o.Seat == o.SmallBlindSeat && o.ToCall <= o.SmallBlind && fuerzaCombinada >= o.PotOdds + 0.04 && !enZonaSeguraFinal)
+                        return ActionType.CALL;
+                    if (o.ToCall <= o.SmallBlind && equidadMc >= o.PotOdds + 0.06) return ActionType.CALL;
+                    return ActionType.FOLD;
+                }
+
+                double ajusteAgresor = (vpipAgresor - 0.28) * 0.22 + (agresionAgresor - 0.35) * 0.12;
+                double umbral3Bet = _p[OffsetEscalares + 2] + _p[OffsetEscalares + 3] * Math.Max(0, o.BetsThisStreet - 2) - ajusteAgresor;
+                double umbralCallSubida = _p[OffsetEscalares + 4] + _p[OffsetEscalares + 5] * Math.Max(0, o.BetsThisStreet - 2) - ajusteAgresor;
+                if (enZonaSeguraFinal) { umbral3Bet += 0.08; umbralCallSubida += 0.07; }
+
+                if (o.CanRaise && fuerzaPreflop >= umbral3Bet && equidadMc >= _p[OffsetEscalares + 6]) return ActionType.RAISE;
+                if (o.ToCall == 0) return ActionType.CALL;
+
+                double bonoPosicionOCiega = (estoyEnPosicion || o.Seat == o.BigBlindSeat) ? 0.03 : -0.02;
+                if (fuerzaPreflop + bonoPosicionOCiega >= umbralCallSubida && equidadMc + 0.03 >= o.PotOdds) return ActionType.CALL;
+                return ActionType.FOLD;
+            }
+
+            // 4. Rama Postflop: proyectos latentes y equidad realizada
+            double potencialDraws = 0.0;
+            if (o.Board.Count >= 3 && o.Board.Count < 5)
+            {
+                int[] conteoPalos = new int[4];
+                bool[] mascaraRangos = new bool[15];
+                conteoPalos[(int)o.HoleCards[0].Suit]++; mascaraRangos[o.HoleCards[0].Rank] = true;
+                conteoPalos[(int)o.HoleCards[1].Suit]++; mascaraRangos[o.HoleCards[1].Rank] = true;
+                for (int i = 0; i < o.Board.Count; i++)
+                {
+                    conteoPalos[(int)o.Board[i].Suit]++;
+                    mascaraRangos[o.Board[i].Rank] = true;
+                }
+                int maxPalo = Math.Max(Math.Max(conteoPalos[0], conteoPalos[1]), Math.Max(conteoPalos[2], conteoPalos[3]));
+                if (conteoPalos[(int)o.HoleCards[0].Suit] == maxPalo || conteoPalos[(int)o.HoleCards[1].Suit] == maxPalo)
+                {
+                    if (maxPalo == 4) potencialDraws += o.Board.Count == 3 ? 0.045 : 0.025;
+                    else if (maxPalo == 3 && o.Board.Count == 3) potencialDraws += 0.028;
+                }
+                int maxVentana5 = 0;
+                for (int ini = 1; ini <= 10; ini++)
+                {
+                    int cnt = 0;
+                    for (int off = 0; off < 5; off++)
+                        if (mascaraRangos[ini + off == 1 ? 14 : ini + off]) cnt++;
+                    if (cnt > maxVentana5) maxVentana5 = cnt;
+                }
+                if (maxVentana5 == 4) potencialDraws += o.Board.Count == 3 ? 0.032 : 0.018;
+                else if (maxVentana5 == 3 && o.Board.Count == 3 && Math.Abs(o.HoleCards[0].Rank - o.HoleCards[1].Rank) <= 4)
+                    potencialDraws += 0.016;
+                potencialDraws = Math.Min(0.09, potencialDraws);
+            }
+
+            double factorEqr = estoyEnPosicion ? 1.04 : Math.Max(0.89, 0.96 - 0.025 * Math.Max(0, rivalesActivos - 1));
+            double equidadEfectiva = Clamp01(EstimarEquidadConBeliefState(o, rivalesActivos, reloj) * factorEqr + potencialDraws);
+
+            double costoQuietudNorm = 0.0, potOddsEfectivas = 0.0;
+            if (o.ToCall > 0)
+            {
+                int apuestasRestantesCap = Math.Max(0, o.MaxBetsPerStreet - o.BetsThisStreet);
+                double probGuerra = Clamp01((agresionAgresor - 0.22) * 0.65 * Math.Min(2, rivalesActivos));
+                double sobrecosto = apuestasRestantesCap > 0 ? o.BetSize * 0.35 * probGuerra * Math.Min(2, apuestasRestantesCap) : 0.0;
+                double costoEfectivo = o.ToCall + sobrecosto;
+                double boteEfectivo = o.Pot + costoEfectivo;
+                costoQuietudNorm = Clamp01(costoEfectivo / Math.Max(1.0, o.BetSize * 2.5));
+                potOddsEfectivas = boteEfectivo <= 0.0 ? 0.0 : Clamp01(costoEfectivo / boteEfectivo);
+            }
+
+            // 5. Inferencia Red Neuronal MLP
+            _mlpX[0] = equidadEfectiva;
+            _mlpX[1] = potOddsEfectivas;
+            _mlpX[2] = equidadEfectiva - potOddsEfectivas;
+            _mlpX[3] = ((int)o.Street) / 3.0;
+            _mlpX[4] = o.MaxBetsPerStreet > 0 ? o.BetsThisStreet / (double)o.MaxBetsPerStreet : 0.0;
+            _mlpX[5] = rivalesActivos / 5.0;
+            _mlpX[6] = posicionNorm;
+            _mlpX[7] = Clamp01(o.Pot / Math.Max(1.0, o.MyStack + o.Pot));
+            _mlpX[8] = vpipAgresor;
+            _mlpX[9] = agresionAgresor;
+            _mlpX[10] = foldRateMesa;
+            _mlpX[11] = potencialDraws * 10.0;
+            _mlpX[12] = costoQuietudNorm;
+            _mlpX[13] = presionBurbuja;
+            _mlpX[14] = progresoMesa;
+            _mlpX[15] = fuerzaPreflop;
+
+            for (int j = 0; j < 12; j++)
+            {
+                double suma = _p[OffsetB1 + j];
+                int off = OffsetW1 + j * 16;
+                for (int i = 0; i < 16; i++) suma += _p[off + i] * _mlpX[i];
+                _mlpH[j] = Math.Tanh(suma);
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                double suma = _p[OffsetB2 + k];
+                for (int j = 0; j < 12; j++) suma += _p[OffsetW2 + j * 3 + k] * _mlpH[j];
+                _mlpY[k] = Math.Tanh(suma);
+            }
+            double deltaFold = _mlpY[0], deltaCall = _mlpY[1], deltaRaise = _mlpY[2];
+
+            // 6. Seleccion de accion postflop y fold equity
+            double equidadMediaNeutral = 1.0 / (rivalesActivos + 1.0);
+            double umbralRaise = Math.Max(_p[OffsetEscalares + 7], equidadMediaNeutral + _p[OffsetEscalares + 8]);
+            if (vpipAgresor > 0.45 && agresionAgresor < 0.28) umbralRaise -= 0.03;
+            bool contraManiaco = agresionAgresor > 0.54;
+            if (contraManiaco && o.BetsThisStreet >= 2) umbralRaise += 0.05;
+
+            double impulsoMlpRaise = (deltaRaise - deltaCall) * _p[OffsetEscalares + 9];
+            double impulsoMlpCall = (deltaCall - deltaFold) * _p[OffsetEscalares + 10];
+            if (enZonaSeguraFinal) { umbralRaise += 0.08; impulsoMlpCall -= 0.03; }
+            else if (necesitaRemontar) umbralRaise -= 0.04;
+
+            if (!o.IsFacingBet && o.CanRaise)
+            {
+                if (equidadEfectiva + impulsoMlpRaise >= umbralRaise) return ActionType.RAISE;
+
+                if (!enZonaSeguraFinal && rivalesActivos <= 2 && _numLecturas > 0)
+                {
+                    double pFoldTodos = 1.0;
+                    bool convieneFold = true;
+                    for (int i = 0; i < _numLecturas; i++)
+                    {
+                        if (_lecturasActivos[i].EsStation || _lecturasActivos[i].MuestrasFold < 3) { convieneFold = false; break; }
+                        pFoldTodos *= _lecturasActivos[i].FoldAnteApuesta * 0.90;
+                    }
+                    if (convieneFold)
+                    {
+                        double euApostar = pFoldTodos * o.Pot + (1.0 - pFoldTodos) * (equidadEfectiva * (o.Pot + 2.0 * o.BetSize) - o.BetSize);
+                        if (euApostar > equidadEfectiva * o.Pot + 0.25 * o.BigBlind) return ActionType.RAISE;
+                    }
+                }
                 return ActionType.CALL;
             }
 
-            ContextoTorneo ctx = AnalizarContextoTorneo(o);
-            double fuerzaPreflop = EvaluarFuerzaPreflop(o.HoleCards[0], o.HoleCards[1]);
+            if (o.CanRaise && equidadEfectiva + impulsoMlpRaise >= umbralRaise + 0.05 * o.BetsThisStreet) return ActionType.RAISE;
+            if (o.ToCall == 0) return ActionType.CALL;
 
-            // 1. Evaluar perfil del ultimo agresor y la tendencia global de los rivales activos en la mano
-            ObtenerMetricasMesaActiva(o, out double vpipAgresor, out double agresionAgresor, out double foldRateMesa, out int cantidadActivos);
+            double bonoBluffCatch = contraManiaco ? _p[OffsetEscalares + 11] : (agresionAgresor > 0.42 ? _p[OffsetEscalares + 12] : 0.0);
+            double bonoImpliedOdds = 0.0;
+            if (o.Street == Street.Flop && potencialDraws >= 0.07) bonoImpliedOdds = _p[OffsetEscalares + 13];
+            else if (o.Street == Street.Turn && potencialDraws >= 0.05) bonoImpliedOdds = _p[OffsetEscalares + 14];
 
-            // 2. Rama especializada Preflop (combina Blueprint 6-Max + Belief State + Monte Carlo rapido)
-            if (o.Street == Street.Preflop || o.Board == null || o.Board.Count == 0)
-            {
-                return DecidirPreflop(o, ctx, fuerzaPreflop, vpipAgresor, agresionAgresor, foldRateMesa, reloj);
-            }
-
-            // 3. Rama Postflop: Estimacion de Equidad Ponderada por el Belief State + Proyectos Backdoor
-            double potencialDraws = EvaluarPotencialProyectosYBackdoor(o.HoleCards[0], o.HoleCards[1], o.Board);
-            double equidadBruta = EstimarEquidadConBeliefState(o, ctx.RivalesActivos, reloj);
-
-            // Factor de Realizacion de Equidad Posicional (EQR: IP realiza ~105%, OOP realiza ~91% en botes multijugador)
-            double factorEqr = ctx.EstoyEnPosicion
-                ? 1.04
-                : Math.Max(0.89, 0.96 - 0.025 * Math.Max(0, ctx.RivalesActivos - 1));
-
-            double equidadEfectiva = Clamp01(equidadBruta * factorEqr + potencialDraws);
-
-            // 4. Busqueda de Quietud (Quiescence Search - Russell & Norvig):
-            // Proyecta el costo efectivo para alcanzar un nodo quieto cuando quedan subidas disponibles en la calle.
-            double potOddsEfectivas = CalcularPotOddsConQuietud(o, agresionAgresor, ctx.RivalesActivos, out double costoQuietudNorm);
-
-            // 5. Inferencia de la Red Neuronal de Valor (MLP 16->12->3 entrenada con Double Q-Learning + TD(lambda))
-            EvaluarRedDeValorMlp(
-                equidadEfectiva,
-                potOddsEfectivas,
-                o,
-                ctx,
-                vpipAgresor,
-                agresionAgresor,
-                foldRateMesa,
-                potencialDraws,
-                costoQuietudNorm,
-                fuerzaPreflop,
-                out double deltaFold,
-                out double deltaCall,
-                out double deltaRaise);
-
-            // 6. Sintesis de Utilidad Esperada (EV + Red de Valor + Controlador de Supervivencia Top-3)
-            return SeleccionarAccionPostflop(
-                o,
-                ctx,
-                equidadEfectiva,
-                potOddsEfectivas,
-                potencialDraws,
-                vpipAgresor,
-                agresionAgresor,
-                foldRateMesa,
-                deltaFold,
-                deltaCall,
-                deltaRaise);
+            if (equidadEfectiva + bonoBluffCatch + bonoImpliedOdds + impulsoMlpCall >= potOddsEfectivas) return ActionType.CALL;
+            return ActionType.FOLD;
         }
         catch
         {
@@ -285,7 +424,7 @@ public sealed class FI : IPokerAgent, IHandObserver
     {
         try
         {
-            if (s == null || s.PlayerNames == null) return;
+            if (s?.PlayerNames == null) return;
 
             int numAsientos = s.PlayerNames.Count;
             bool[] pusoVoluntarioPreflop = new bool[numAsientos];
@@ -317,22 +456,15 @@ public sealed class FI : IPokerAgent, IHandObserver
                     if (agresiva) nivelCalle++;
                     nivelVisto[seat] = nivelCalle;
 
-                    if (seat == s.MySeat) continue;
-                    if (a.Kind == ActionKind.SmallBlind || a.Kind == ActionKind.BigBlind) continue;
+                    if (seat == s.MySeat || a.Kind == ActionKind.SmallBlind || a.Kind == ActionKind.BigBlind) continue;
 
                     string nombreActor = s.PlayerNames[seat];
                     if (string.IsNullOrEmpty(nombreActor)) continue;
                     PerfilRival pActor = ObtenerOCrearPerfil(nombreActor);
 
                     pActor.AccionesTotales++;
-                    if (agresiva)
-                    {
-                        pActor.ApuestasSubidas++;
-                    }
-                    else if (a.Kind == ActionKind.Fold)
-                    {
-                        pActor.FoldsObservados++;
-                    }
+                    if (agresiva) pActor.ApuestasSubidas++;
+                    else if (a.Kind == ActionKind.Fold) pActor.FoldsObservados++;
 
                     if (a.Street == Street.Preflop)
                     {
@@ -354,7 +486,6 @@ public sealed class FI : IPokerAgent, IHandObserver
             for (int seat = 0; seat < numAsientos; seat++)
             {
                 if (seat == s.MySeat) continue;
-
                 string nombre = s.PlayerNames[seat];
                 if (string.IsNullOrEmpty(nombre)) continue;
                 if (s.StacksBefore != null && seat < s.StacksBefore.Count && s.StacksBefore[seat] == 0) continue;
@@ -374,263 +505,15 @@ public sealed class FI : IPokerAgent, IHandObserver
                 }
             }
         }
-        catch
-        {
-            // Silenciar cualquier anomalia en telemetria para proteger la estabilidad en la Arena.
-        }
+        catch { }
     }
 
-    // =================================================================================================
-    // MODULO 1: DECISION PREFLOP (BLUEPRINT 6-MAX + CONCEPTO DE BRECHA + ROBO/DEFENSA DE CIEGAS)
-    // =================================================================================================
-    private ActionType DecidirPreflop(
-        PlayerObservation o,
-        ContextoTorneo ctx,
-        double fuerzaPreflop,
-        double vpipAgresor,
-        double agresionAgresor,
-        double foldRateMesa,
-        Stopwatch reloj)
-    {
-        // Estimacion rapida de equidad Monte Carlo preflop con muestra controlada (corte <= 60 ms en preflop)
-        double equidadMc = EstimarEquidadConBeliefState(o, ctx.RivalesActivos, reloj, 45);
-        double fuerzaCombinada = 0.62 * fuerzaPreflop + 0.38 * equidadMc;
-
-        // Umbral de apertura por posicion en 6-Max (prohibido open-limp: si abrimos el bote, abrimos con RAISE)
-        // PosicionNorm va de 0.0 (UTG/SB temprano) a 1.0 (Button)
-        double umbralApertura = _p[OffsetEscalares + 0] - _p[OffsetEscalares + 1] * ctx.PosicionNorm;
-
-        // Ajuste por tendencia de abandono de la mesa (robo de ciegas mas amplio si la mesa es cerrada)
-        if (foldRateMesa > 0.45 && ctx.PosicionNorm >= 0.60)
-        {
-            umbralApertura -= 0.05;
-        }
-
-        // Ajuste del Controlador de Supervivencia Top-3 (ICM de 30 manos)
-        if (ctx.EnZonaSeguraFinal)
-        {
-            umbralApertura += 0.07; // Proteger clasificacion y StackHistory en las ultimas manos
-        }
-        else if (ctx.NecesitaRemontar)
-        {
-            umbralApertura -= 0.04; // Buscar botes con ventaja posicional para entrar al Top-3
-        }
-
-        bool nadieSubio = o.BetsThisStreet <= 1;
-
-        if (nadieSubio)
-        {
-            // Si nadie ha subido (solo ciegas o limpers):
-            if (o.CanRaise && fuerzaPreflop >= umbralApertura)
-            {
-                return ActionType.RAISE;
-            }
-
-            // Si estamos en la ciega grande con opcion gratis:
-            if (o.ToCall == 0)
-            {
-                return ActionType.CALL;
-            }
-
-            // Completar desde la ciega pequena (ToCall == SmallBlind) con manos especulativas conectadas/suited
-            if (o.Seat == o.SmallBlindSeat && o.ToCall <= o.SmallBlind)
-            {
-                double potOddsSb = o.PotOdds;
-                if (fuerzaCombinada >= potOddsSb + 0.04 && !ctx.EnZonaSeguraFinal)
-                {
-                    return ActionType.CALL;
-                }
-            }
-
-            // Over-limp / defensa de BB ante un incremento minimo solo si las pot odds son muy favorables
-            if (o.ToCall <= o.SmallBlind && equidadMc >= o.PotOdds + 0.06)
-            {
-                return ActionType.CALL;
-            }
-
-            return ActionType.FOLD;
-        }
-
-        // Enfrentando una subida preflop (2-bet, 3-bet o 4-bet cap): Aplicacion del Concepto de Brecha (Gap Concept)
-        int nivelApuestas = o.BetsThisStreet; // 2 = 2-bet, 3 = 3-bet, 4 = cap
-
-        // Si el agresor es muy activo (VPIP o Agresion altos), estrechamos la brecha;
-        // si el agresor es Nit / Tight, ampliamos la brecha.
-        double ajusteAgresor = (vpipAgresor - 0.28) * 0.22 + (agresionAgresor - 0.35) * 0.12;
-        double umbral3Bet = _p[OffsetEscalares + 2] + _p[OffsetEscalares + 3] * Math.Max(0, nivelApuestas - 2) - ajusteAgresor;
-        double umbralCallSubida = _p[OffsetEscalares + 4] + _p[OffsetEscalares + 5] * Math.Max(0, nivelApuestas - 2) - ajusteAgresor;
-
-        if (ctx.EnZonaSeguraFinal)
-        {
-            umbral3Bet += 0.08;
-            umbralCallSubida += 0.07;
-        }
-
-        if (o.CanRaise && fuerzaPreflop >= umbral3Bet && equidadMc >= _p[OffsetEscalares + 6])
-        {
-            return ActionType.RAISE;
-        }
-
-        if (o.ToCall == 0)
-        {
-            return ActionType.CALL;
-        }
-
-        // Defensa de Ciega Grande (BB) o llamada en posicion con buenas pot odds e implied odds
-        double bonoPosicionOCiega = (ctx.EstoyEnPosicion || o.Seat == o.BigBlindSeat) ? 0.03 : -0.02;
-        if (fuerzaPreflop + bonoPosicionOCiega >= umbralCallSubida && equidadMc + 0.03 >= o.PotOdds)
-        {
-            return ActionType.CALL;
-        }
-
-        return ActionType.FOLD;
-    }
-
-    // =================================================================================================
-    // MODULO 2: SINTESIS DE ACCION POSTFLOP (POT ODDS + QUIESCENCE + MLP + SUPERVIVENCIA TOP-3)
-    // =================================================================================================
-    private ActionType SeleccionarAccionPostflop(
-        PlayerObservation o,
-        ContextoTorneo ctx,
-        double equidadEfectiva,
-        double potOddsEfectivas,
-        double potencialDraws,
-        double vpipAgresor,
-        double agresionAgresor,
-        double foldRateMesa,
-        double deltaFold,
-        double deltaCall,
-        double deltaRaise)
-    {
-        int rivales = Math.Max(1, ctx.RivalesActivos);
-        double equidadMediaNeutral = 1.0 / (rivales + 1.0);
-
-        // Umbral base para apostar/subir por valor o semi-bluff
-        double umbralRaise = Math.Max(_p[OffsetEscalares + 7], equidadMediaNeutral + _p[OffsetEscalares + 8]);
-
-        // Ajuste contra Calling Stations: exigir valor real solido, cero faroles puros
-        if (vpipAgresor > 0.45 && agresionAgresor < 0.28)
-        {
-            umbralRaise -= 0.03; // Valor mas fino con manos hechas, pero sin inflar con aire
-        }
-
-        // Ajuste contra Maniacos (AlwaysRaise): en calles tempranas hacer call-down con manos medias y subir fuerte con manos monstruo
-        bool contraManiaco = agresionAgresor > 0.54;
-        if (contraManiaco && o.BetsThisStreet >= 2)
-        {
-            umbralRaise += 0.05;
-        }
-
-        // Ajuste por ventaja de la Red de Valor MLP
-        double impulsoMlpRaise = (deltaRaise - deltaCall) * _p[OffsetEscalares + 9];
-        double impulsoMlpCall = (deltaCall - deltaFold) * _p[OffsetEscalares + 10];
-
-        // Ajuste del Controlador de Supervivencia Top-3
-        if (ctx.EnZonaSeguraFinal)
-        {
-            umbralRaise += 0.08;
-            impulsoMlpCall -= 0.03;
-        }
-        else if (ctx.NecesitaRemontar)
-        {
-            umbralRaise -= 0.04;
-        }
-
-        // Evaluacion de Semi-Bluff y Apuesta de Continuacion (C-Bet) cuando nadie ha apostado en la calle actual
-        if (!o.IsFacingBet && o.CanRaise)
-        {
-            if (equidadEfectiva + impulsoMlpRaise >= umbralRaise)
-            {
-                return ActionType.RAISE;
-            }
-
-            // Apuesta por fold equity (Teoria de la Utilidad, AIMA 16): comparar la utilidad esperada de apostar
-            // contra la de pasar, usando la probabilidad de que TODOS los rivales activos se retiren.
-            if (!ctx.EnZonaSeguraFinal && rivales <= 2 && (FarolEnRiver || o.Street != Street.River)
-                && ApostarPorFoldEquityConviene(o, equidadEfectiva))
-            {
-                return ActionType.RAISE;
-            }
-
-            return ActionType.CALL; // Check gratis
-        }
-
-        // Enfrentando una apuesta o subida en la calle actual
-        if (o.CanRaise && equidadEfectiva + impulsoMlpRaise >= umbralRaise + 0.05 * o.BetsThisStreet)
-        {
-            return ActionType.RAISE;
-        }
-
-        if (o.ToCall == 0)
-        {
-            return ActionType.CALL;
-        }
-
-        // Regla de Bluff-Catching contra Maniacos / Agresores extremos
-        double bonoBluffCatch = 0.0;
-        if (contraManiaco)
-        {
-            bonoBluffCatch = _p[OffsetEscalares + 11];
-        }
-        else if (agresionAgresor > 0.42)
-        {
-            bonoBluffCatch = _p[OffsetEscalares + 12];
-        }
-
-        // Probabilidades implicitas (Implied Odds) en Flop y Turn cuando tenemos proyectos fuertes
-        double bonoImpliedOdds = 0.0;
-        if (o.Street == Street.Flop && potencialDraws >= 0.07)
-        {
-            bonoImpliedOdds = _p[OffsetEscalares + 13];
-        }
-        else if (o.Street == Street.Turn && potencialDraws >= 0.05)
-        {
-            bonoImpliedOdds = _p[OffsetEscalares + 14];
-        }
-
-        if (equidadEfectiva + bonoBluffCatch + bonoImpliedOdds + impulsoMlpCall >= potOddsEfectivas)
-        {
-            return ActionType.CALL;
-        }
-
-        return ActionType.FOLD;
-    }
-
-    /// <summary>
-    /// Utilidad esperada de apostar vs pasar cuando nadie ha apostado (sin contar re-subidas):
-    ///   EU(apostar) = Pfold * Bote + (1 - Pfold) * (eq * (Bote + 2B) - B)
-    ///   EU(pasar)   = eq * Bote
-    /// Pfold = producto de la tasa de fold ante apuesta postflop de cada rival activo (estimador bayesiano).
-    /// Nunca se farolea a una calling station comprobada.
-    /// </summary>
-    private bool ApostarPorFoldEquityConviene(PlayerObservation o, double equidad)
-    {
-        double pFoldTodos = 1.0;
-        for (int i = 0; i < _numLecturas; i++)
-        {
-            if (_lecturasActivos[i].EsStation || _lecturasActivos[i].MuestrasFold < MinMuestrasFold) return false;
-            pFoldTodos *= _lecturasActivos[i].FoldAnteApuesta * FactorConfianzaFold;
-        }
-        if (_numLecturas == 0) return false;
-
-        double bote = o.Pot;
-        double b = o.BetSize;
-        double euApostar = pFoldTodos * bote + (1.0 - pFoldTodos) * (equidad * (bote + 2.0 * b) - b);
-        double euPasar = equidad * bote;
-        return euApostar > euPasar + MargenFoldEquityBb * o.BigBlind;
-    }
-
-    // =================================================================================================
-    // MODULO 3: MONTE CARLO PONDERADO POR ESTADO DE CREENCIA (BELIEF STATE SAMPLING)
-    // =================================================================================================
     private double EstimarEquidadConBeliefState(PlayerObservation o, int rivales, Stopwatch reloj, int limiteMsOpcional = PresupuestoSimulacionMs)
     {
         int limiteMs = Math.Min(limiteMsOpcional, PresupuestoSimulacionMs);
-
         for (int i = 0; i < Card.DeckSize; i++) _cartasUsadas[i] = false;
 
-        Card miC0 = o.HoleCards[0];
-        Card miC1 = o.HoleCards[1];
+        Card miC0 = o.HoleCards[0], miC1 = o.HoleCards[1];
         _cartasUsadas[miC0.Index] = true;
         _cartasUsadas[miC1.Index] = true;
 
@@ -644,15 +527,48 @@ public sealed class FI : IPokerAgent, IHandObserver
 
         int disponibles = 0;
         for (int i = 0; i < Card.DeckSize; i++)
+            if (!_cartasUsadas[i]) _mazoDisponible[disponibles++] = i;
+
+        int idx = 0;
+        if (o.Players != null)
         {
-            if (!_cartasUsadas[i])
+            for (int i = 0; i < o.Players.Count && idx < _lecturasActivos.Length; i++)
             {
-                _mazoDisponible[disponibles++] = i;
+                PublicPlayerState ps = o.Players[i];
+                if (ps == null || ps.Seat == o.Seat || !ps.IsActive) continue;
+
+                LecturaRival l = new LecturaRival
+                {
+                    Vpip = 0.28, Pfr = 0.15, Agresion = 0.32, Honestidad = 0.5, TasaFarol = 0.15, FoldAnteApuesta = 0.40
+                };
+                if (!string.IsNullOrEmpty(ps.Name) && _perfiles.TryGetValue(ps.Name, out PerfilRival perf))
+                {
+                    l.Vpip = perf.Vpip; l.Pfr = perf.Pfr; l.Agresion = perf.Agresion;
+                    l.Honestidad = perf.Honestidad; l.TasaFarol = perf.TasaFarol;
+                    l.FoldAnteApuesta = perf.FoldAnteApuesta; l.EsStation = perf.EsCallingStation;
+                    l.MuestrasFold = perf.EnfrentoApuestaPostflop;
+                }
+
+                if (o.ActionHistory != null)
+                {
+                    for (int k = 0; k < o.ActionHistory.Count; k++)
+                    {
+                        ActionRecord a = o.ActionHistory[k];
+                        if (a.Seat != ps.Seat) continue;
+                        bool agresiva = a.Kind == ActionKind.Bet || a.Kind == ActionKind.Raise;
+                        if (a.Street == Street.Preflop)
+                        {
+                            if (a.Kind == ActionKind.Call || agresiva) l.PusoFichasPreflop = true;
+                            if (agresiva) l.SubioPreflop = true;
+                        }
+                        else if (agresiva) l.AgresionesPostflop++;
+                        else if (a.Kind == ActionKind.Call) l.PagosPostflop++;
+                    }
+                }
+                _lecturasActivos[idx++] = l;
             }
         }
-
-        // Construir la lectura (perfil + acciones de esta mano) de cada rival activo
-        ConstruirLecturasRivalesActivos(o, rivales);
+        _numLecturas = Math.Min(idx, rivales);
 
         int faltanBoard = 5 - cartasBoard;
         int cartasNecesarias = faltanBoard + 2 * rivales;
@@ -664,24 +580,16 @@ public sealed class FI : IPokerAgent, IHandObserver
 
         double puntosAcumulados = 0.0;
         int simulaciones = 0;
-
         int maxSims = _simulacionesFijas > 0
             ? (limiteMsOpcional < PresupuestoSimulacionMs ? Math.Max(25, _simulacionesFijas / 4) : _simulacionesFijas)
-            : MaxSimulaciones;
+            : 14000;
 
         while (simulaciones < maxSims)
         {
             if (_simulacionesFijas == 0)
             {
-                // Verificar el reloj cada 32 iteraciones para minimizar overhead de sistema
-                if ((simulaciones & 31) == 0 && simulaciones >= MinSimulaciones && reloj.ElapsedMilliseconds >= limiteMs)
-                {
-                    break;
-                }
-                if ((simulaciones & 63) == 0 && reloj.ElapsedMilliseconds >= PresupuestoMaximoMs)
-                {
-                    break;
-                }
+                if ((simulaciones & 31) == 0 && simulaciones >= 280 && reloj.ElapsedMilliseconds >= limiteMs) break;
+                if ((simulaciones & 63) == 0 && reloj.ElapsedMilliseconds >= 220) break;
             }
 
             // Mezcla parcial de Fisher-Yates para el tablero restante
@@ -701,12 +609,9 @@ public sealed class FI : IPokerAgent, IHandObserver
 
             for (int r = 0; r < rivales; r++)
             {
-                Card rc0 = default;
-                Card rc1 = default;
+                Card rc0 = default, rc1 = default;
 
-                // Muestreo por rechazo guiado por el Estado de Creencia: cada mano candidata se acepta con
-                // probabilidad igual a su peso bajo el rango del rival (perfil + acciones de esta mano).
-                for (int intento = 0; intento < IntentosRechazo; intento++)
+                for (int intento = 0; intento < 6; intento++)
                 {
                     if (cursorMazo + 1 >= disponibles) break;
                     int idx0 = cursorMazo + _rng.Next(disponibles - cursorMazo);
@@ -722,222 +627,110 @@ public sealed class FI : IPokerAgent, IHandObserver
                     rc0 = new Card(c0Val);
                     rc1 = new Card(c1Val);
 
-                    if (r >= _numLecturas || intento == IntentosRechazo - 1
-                        || _rng.NextDouble() < PesoEnRangoRival(ref _lecturasActivos[r], rc0, rc1, o.Board, cartasBoard))
+                    if (r >= _numLecturas || intento == 5) break;
+
+                    ref LecturaRival l = ref _lecturasActivos[r];
+                    double peso = 1.0;
+                    double percentil = PercentilPreflop169[IndiceMatriz169(rc0, rc1)];
+                    if (l.SubioPreflop)
                     {
-                        break;
+                        if (percentil > Clamp(l.Pfr * 1.15, 0.06, 0.60)) peso *= 0.12;
                     }
+                    else if (l.PusoFichasPreflop)
+                    {
+                        if (percentil > Clamp(l.Vpip * 1.10, 0.15, 0.95)) peso *= 0.25;
+                    }
+
+                    if (cartasBoard >= 3 && (l.AgresionesPostflop > 0 || l.PagosPostflop > 0))
+                    {
+                        double conexion = 0.2;
+                        int valor = HandEvaluator.Evaluate(rc0, rc1, o.Board);
+                        HandCategory cat = HandEvaluator.GetCategory(valor);
+                        bool p0 = false, p1 = false;
+                        int maxBoard = 0, parejasBoard = 0;
+                        for (int bi = 0; bi < cartasBoard; bi++)
+                        {
+                            int br = o.Board[bi].Rank;
+                            if (br > maxBoard) maxBoard = br;
+                            if (br == rc0.Rank) p0 = true;
+                            if (br == rc1.Rank) p1 = true;
+                            for (int bj = bi + 1; bj < cartasBoard; bj++)
+                                if (o.Board[bj].Rank == br) parejasBoard++;
+                        }
+                        if (cat >= HandCategory.TwoPair && (parejasBoard == 0 || rc0.Rank == rc1.Rank || p0 || p1 || cat >= HandCategory.Straight))
+                            conexion = 1.0;
+
+                        if (conexion < 1.0)
+                        {
+                            if (rc0.Rank == rc1.Rank && rc0.Rank > maxBoard) conexion = 0.9;
+                            else if (p0 || p1) conexion = Math.Max(p0 ? rc0.Rank : 0, p1 ? rc1.Rank : 0) == maxBoard ? 0.85 : 0.7;
+                            else if (rc0.Rank == rc1.Rank) conexion = 0.7;
+                            else if (cartasBoard < 5)
+                            {
+                                int s0 = 0, s1 = 0, mascara = (1 << rc0.Rank) | (1 << rc1.Rank);
+                                for (int bi = 0; bi < cartasBoard; bi++)
+                                {
+                                    if (o.Board[bi].Suit == rc0.Suit) s0++;
+                                    if (o.Board[bi].Suit == rc1.Suit) s1++;
+                                    mascara |= 1 << o.Board[bi].Rank;
+                                }
+                                bool proyectoColor = (rc0.Suit == rc1.Suit && s0 >= 2) || s0 >= 3 || s1 >= 3;
+                                bool proyectoEscalera = false;
+                                if ((mascara & (1 << 14)) != 0) mascara |= 1 << 1;
+                                for (int ini = 1; ini <= 10 && !proyectoEscalera; ini++)
+                                {
+                                    int cnt = 0; bool usaPropia = false;
+                                    for (int off = 0; off < 5; off++)
+                                    {
+                                        int rk = ini + off;
+                                        if ((mascara & (1 << rk)) == 0) continue;
+                                        cnt++;
+                                        int rr = rk == 1 ? 14 : rk;
+                                        if (rr == rc0.Rank || rr == rc1.Rank) usaPropia = true;
+                                    }
+                                    if (cnt >= 4 && usaPropia) proyectoEscalera = true;
+                                }
+                                if (proyectoColor || proyectoEscalera) conexion = 0.5;
+                            }
+                        }
+
+                        if (l.AgresionesPostflop > 0 && l.Agresion < 0.60)
+                        {
+                            double f = conexion >= 1.0 ? 1.0
+                                     : conexion >= 0.7 ? Clamp(1.15 - 0.6 * l.Honestidad, 0.45, 1.0)
+                                     : conexion >= 0.45 ? 0.55
+                                     : Clamp(0.10 + 0.9 * l.TasaFarol, 0.08, 0.6);
+                            peso *= l.AgresionesPostflop >= 2 ? f * f : f;
+                        }
+                        else if (l.PagosPostflop > 0 && !l.EsStation)
+                        {
+                            peso *= conexion >= 0.45 ? 1.0 : 0.45;
+                        }
+                    }
+
+                    if (_rng.NextDouble() < peso) break;
                 }
                 cursorMazo += 2;
 
                 int valorRival = HandEvaluator.Evaluate(rc0, rc1, _boardSimulado);
-                if (valorRival > valorMio)
-                {
-                    superado = true;
-                    break;
-                }
-                if (valorRival == valorMio)
-                {
-                    empates++;
-                }
+                if (valorRival > valorMio) { superado = true; break; }
+                if (valorRival == valorMio) empates++;
             }
 
-            if (!superado)
-            {
-                puntosAcumulados += 1.0 / (1 + empates);
-            }
+            if (!superado) puntosAcumulados += 1.0 / (1 + empates);
             simulaciones++;
         }
 
         return simulaciones == 0 ? 0.5 : puntosAcumulados / simulaciones;
     }
 
-    private void ConstruirLecturasRivalesActivos(PlayerObservation o, int rivalesEsperados)
+    public static double EvaluarFuerzaPreflopIsomorfica(Card c0, Card c1) => ParametrosBase[IndiceMatriz169(c0, c1)];
+
+    private static int IndiceMatriz169(Card c0, Card c1)
     {
-        int idx = 0;
-        if (o.Players != null)
-        {
-            for (int i = 0; i < o.Players.Count && idx < _lecturasActivos.Length; i++)
-            {
-                PublicPlayerState ps = o.Players[i];
-                if (ps == null || ps.Seat == o.Seat || !ps.IsActive) continue;
-
-                LecturaRival l = new LecturaRival
-                {
-                    Vpip = 0.28, Pfr = 0.15, Agresion = 0.32, Honestidad = 0.5, TasaFarol = 0.15, FoldAnteApuesta = 0.40
-                };
-                if (!string.IsNullOrEmpty(ps.Name) && _perfiles.TryGetValue(ps.Name, out PerfilRival perf))
-                {
-                    l.Vpip = perf.Vpip;
-                    l.Pfr = perf.Pfr;
-                    l.Agresion = perf.Agresion;
-                    l.Honestidad = perf.Honestidad;
-                    l.TasaFarol = perf.TasaFarol;
-                    l.FoldAnteApuesta = perf.FoldAnteApuesta;
-                    l.EsStation = perf.EsCallingStation;
-                    l.MuestrasFold = perf.EnfrentoApuestaPostflop;
-                }
-
-                // Acciones de este rival en la mano actual (historial publico)
-                if (o.ActionHistory != null)
-                {
-                    for (int k = 0; k < o.ActionHistory.Count; k++)
-                    {
-                        ActionRecord a = o.ActionHistory[k];
-                        if (a.Seat != ps.Seat) continue;
-                        bool agresiva = a.Kind == ActionKind.Bet || a.Kind == ActionKind.Raise;
-                        if (a.Street == Street.Preflop)
-                        {
-                            if (a.Kind == ActionKind.Call || agresiva) l.PusoFichasPreflop = true;
-                            if (agresiva) l.SubioPreflop = true;
-                        }
-                        else if (agresiva)
-                        {
-                            l.AgresionesPostflop++;
-                        }
-                        else if (a.Kind == ActionKind.Call)
-                        {
-                            l.PagosPostflop++;
-                        }
-                    }
-                }
-
-                _lecturasActivos[idx++] = l;
-            }
-        }
-        _numLecturas = Math.Min(idx, rivalesEsperados);
-    }
-
-    /// <summary>
-    /// Peso (0..1) de la mano (c0, c1) dentro del rango que creemos que tiene el rival, dadas sus acciones.
-    /// Preflop: si subio, la mano debe estar en su top-PFR%; si pago, en su top-VPIP%.
-    /// Postflop: cada apuesta/subida exige mano hecha o proyecto, salvo que sea un farolero o maniaco comprobado;
-    /// cada pago descarta parte del aire, salvo que sea una calling station.
-    /// </summary>
-    private static double PesoEnRangoRival(ref LecturaRival l, Card c0, Card c1, IReadOnlyList<Card> board, int cartasBoard)
-    {
-        double peso = 1.0;
-
-        // --- Rango preflop (percentil de la mano en la matriz 169) ---
-        double percentil = PercentilPreflop(c0, c1);
-        if (l.SubioPreflop)
-        {
-            double limite = Clamp(l.Pfr * 1.15, 0.06, 0.60);
-            if (percentil > limite) peso *= 0.12;
-        }
-        else if (l.PusoFichasPreflop)
-        {
-            double limite = Clamp(l.Vpip * 1.10, 0.15, 0.95);
-            if (percentil > limite) peso *= 0.25;
-        }
-
-        if (cartasBoard < 3 || (l.AgresionesPostflop == 0 && l.PagosPostflop == 0)) return peso;
-
-        // --- Rango postflop: que tan bien conecta la mano con el tablero visible ---
-        double conexion = ConexionConTablero(c0, c1, board, cartasBoard);
-
-        if (l.AgresionesPostflop > 0 && l.Agresion < 0.60)
-        {
-            // Cuanto mas honesto se ha mostrado en showdown, menos aire y menos parejas debiles creemos.
-            double pisoAire = Clamp(0.10 + 0.9 * l.TasaFarol, 0.08, 0.6);
-            double pesoPareja = Clamp(1.15 - 0.6 * l.Honestidad, 0.45, 1.0);
-            double f = conexion >= 1.0 ? 1.0
-                     : conexion >= 0.7 ? pesoPareja
-                     : conexion >= 0.45 ? 0.55
-                     : pisoAire;
-            peso *= l.AgresionesPostflop >= 2 ? f * f : f;
-        }
-        else if (l.PagosPostflop > 0 && !l.EsStation)
-        {
-            double f = conexion >= 0.45 ? 1.0 : 0.45;
-            peso *= f;
-        }
-        return peso;
-    }
-
-    /// <summary>
-    /// Conexion de una mano con el tablero visible: 1.0 = doble pareja o mejor; 0.7..0.9 = pareja que usa
-    /// una carta propia (mas alta cuanto mejor la pareja); 0.5 = proyecto de color o escalera abierta; 0.2 = aire.
-    /// </summary>
-    private static double ConexionConTablero(Card c0, Card c1, IReadOnlyList<Card> board, int cartasBoard)
-    {
-        int valor = HandEvaluator.Evaluate(c0, c1, board);
-        HandCategory cat = HandEvaluator.GetCategory(valor);
-        if (cat >= HandCategory.TwoPair)
-        {
-            // Descartar dobles parejas / trios que vienen enteros del tablero
-            int parejasBoard = 0;
-            for (int i = 0; i < cartasBoard; i++)
-                for (int j = i + 1; j < cartasBoard; j++)
-                    if (board[i].Rank == board[j].Rank) parejasBoard++;
-            if (parejasBoard == 0 || c0.Rank == c1.Rank || ComparteRango(c0, board, cartasBoard) || ComparteRango(c1, board, cartasBoard)
-                || cat >= HandCategory.Straight)
-            {
-                return 1.0;
-            }
-        }
-
-        int maxBoard = 0;
-        for (int i = 0; i < cartasBoard; i++) if (board[i].Rank > maxBoard) maxBoard = board[i].Rank;
-
-        if (c0.Rank == c1.Rank && c0.Rank > maxBoard) return 0.9; // sobrepareja
-        bool p0 = ComparteRango(c0, board, cartasBoard);
-        bool p1 = ComparteRango(c1, board, cartasBoard);
-        if (p0 || p1)
-        {
-            int rangoPareja = p0 ? c0.Rank : c1.Rank;
-            if (p0 && p1) rangoPareja = Math.Max(c0.Rank, c1.Rank);
-            return rangoPareja == maxBoard ? 0.85 : 0.7;
-        }
-        if (c0.Rank == c1.Rank) return 0.7; // pareja de bolsillo bajo el tablero
-
-        if (cartasBoard < 5)
-        {
-            int mismoPalo0 = 0, mismoPalo1 = 0;
-            for (int i = 0; i < cartasBoard; i++)
-            {
-                if (board[i].Suit == c0.Suit) mismoPalo0++;
-                if (board[i].Suit == c1.Suit) mismoPalo1++;
-            }
-            bool proyectoColor = (c0.Suit == c1.Suit && mismoPalo0 >= 2) || mismoPalo0 >= 3 || mismoPalo1 >= 3;
-            if (proyectoColor || TieneProyectoEscalera(c0, c1, board, cartasBoard)) return 0.5;
-        }
-        return 0.2;
-    }
-
-    private static bool ComparteRango(Card c, IReadOnlyList<Card> board, int cartasBoard)
-    {
-        for (int i = 0; i < cartasBoard; i++) if (board[i].Rank == c.Rank) return true;
-        return false;
-    }
-
-    private static bool TieneProyectoEscalera(Card c0, Card c1, IReadOnlyList<Card> board, int cartasBoard)
-    {
-        int mascara = 0;
-        mascara |= 1 << c0.Rank;
-        mascara |= 1 << c1.Rank;
-        for (int i = 0; i < cartasBoard; i++) mascara |= 1 << board[i].Rank;
-        if ((mascara & (1 << 14)) != 0) mascara |= 1 << 1; // el As tambien cuenta como 1
-        for (int inicio = 1; inicio <= 10; inicio++)
-        {
-            int cuenta = 0;
-            bool usaPropia = false;
-            for (int k = 0; k < 5; k++)
-            {
-                int r = inicio + k;
-                if ((mascara & (1 << r)) == 0) continue;
-                cuenta++;
-                int rr = r == 1 ? 14 : r;
-                if (rr == c0.Rank || rr == c1.Rank) usaPropia = true;
-            }
-            if (cuenta >= 4 && usaPropia) return true;
-        }
-        return false;
-    }
-
-    private static double PercentilPreflop(Card c0, Card c1)
-    {
-        return PercentilPreflop169[IndiceMatriz169(c0, c1)];
+        int r0 = ClampInt(c0.Rank - 2, 0, 12), r1 = ClampInt(c1.Rank - 2, 0, 12);
+        int hi = Math.Max(r0, r1), lo = Math.Min(r0, r1);
+        return c0.Suit == c1.Suit ? lo * 13 + hi : hi * 13 + lo;
     }
 
     private static double[] CalcularPercentilesPreflop()
@@ -945,412 +738,24 @@ public sealed class FI : IPokerAgent, IHandObserver
         double[] percentil = new double[169];
         for (int i = 0; i < 169; i++)
         {
-            double valor = ParametrosBase[OffsetPreflop + i];
+            double valor = ParametrosBase[i];
             double combosMejores = 0;
             for (int j = 0; j < 169; j++)
             {
-                if (ParametrosBase[OffsetPreflop + j] >= valor) combosMejores += CombosDeCelda(j);
+                if (ParametrosBase[j] >= valor)
+                {
+                    int f = j / 13, c = j % 13;
+                    combosMejores += f == c ? 6 : (f < c ? 4 : 12);
+                }
             }
             percentil[i] = combosMejores / 1326.0;
         }
         return percentil;
     }
 
-    private static int CombosDeCelda(int indice)
-    {
-        int fila = indice / 13, col = indice % 13;
-        return fila == col ? 6 : (fila < col ? 4 : 12);
-    }
-
-    // =================================================================================================
-    // MODULO 4: BUSQUEDA DE QUIETUD (QUIESCENCE SEARCH) Y EQUIDAD DE PROYECTOS / BACKDOOR
-    // =================================================================================================
-    private static double CalcularPotOddsConQuietud(
-        PlayerObservation o,
-        double agresionAgresor,
-        int rivalesActivos,
-        out double costoQuietudNorm)
-    {
-        if (o.ToCall <= 0)
-        {
-            costoQuietudNorm = 0.0;
-            return 0.0;
-        }
-
-        // En Limit Hold'em, si la calle no ha llegado al Cap (4 apuestas) y quedan oponentes agresivos por hablar,
-        // pagar una apuesta en un nodo no quieto nos expone a re-subidas (Efecto Horizonte de Russell & Norvig).
-        int apuestasRestantesCap = Math.Max(0, o.MaxBetsPerStreet - o.BetsThisStreet);
-        double probGuerraSubidas = Clamp01((agresionAgresor - 0.22) * 0.65 * Math.Min(2, rivalesActivos));
-        double sobrecostoQuietud = apuestasRestantesCap > 0
-            ? o.BetSize * 0.35 * probGuerraSubidas * Math.Min(2, apuestasRestantesCap)
-            : 0.0;
-
-        double costoEfectivo = o.ToCall + sobrecostoQuietud;
-        double boteEfectivo = o.Pot + costoEfectivo;
-        costoQuietudNorm = Clamp01(costoEfectivo / Math.Max(1.0, o.BetSize * 2.5));
-
-        return boteEfectivo <= 0.0 ? 0.0 : Clamp01(costoEfectivo / boteEfectivo);
-    }
-
-    /// <summary>
-    /// Cuantifica la equidad latente de proyectos directos (OESD, Gutshot, Flush Draw) y proyectos Backdoor (4% a 5% en Flop)
-    /// documentada en la teoria de Limit Hold'em 6-Max.
-    /// </summary>
-    private static double EvaluarPotencialProyectosYBackdoor(Card c0, Card c1, IReadOnlyList<Card> board)
-    {
-        if (board == null || board.Count < 3 || board.Count >= 5)
-        {
-            return 0.0;
-        }
-
-        int[] conteoPalos = new int[4];
-        bool[] mascaraRangos = new bool[15];
-
-        AcumularCartaEnProyecto(c0, conteoPalos, mascaraRangos);
-        AcumularCartaEnProyecto(c1, conteoPalos, mascaraRangos);
-        for (int i = 0; i < board.Count; i++)
-        {
-            AcumularCartaEnProyecto(board[i], conteoPalos, mascaraRangos);
-        }
-
-        double bono = 0.0;
-        int maxPalo = 0;
-        for (int s = 0; s < 4; s++)
-        {
-            if (conteoPalos[s] > maxPalo) maxPalo = conteoPalos[s];
-        }
-
-        bool misCartasParticipanPalo = (conteoPalos[(int)c0.Suit] == maxPalo) || (conteoPalos[(int)c1.Suit] == maxPalo);
-        if (misCartasParticipanPalo)
-        {
-            if (maxPalo == 4)
-            {
-                // Proyecto de color directo (9 outs)
-                bono += board.Count == 3 ? 0.045 : 0.025;
-            }
-            else if (maxPalo == 3 && board.Count == 3)
-            {
-                // Proyecto de color Backdoor en el Flop (~4.16% de completarse en el river)
-                bono += 0.028;
-            }
-        }
-
-        // Evaluar conectividad para escalera (ventana de 5 rangos consecutivos)
-        int maxEnVentana5 = 0;
-        for (int inicio = 1; inicio <= 10; inicio++)
-        {
-            int cuenta = 0;
-            for (int offset = 0; offset < 5; offset++)
-            {
-                int r = (inicio + offset == 1) ? 14 : (inicio + offset);
-                if (mascaraRangos[r]) cuenta++;
-            }
-            if (cuenta > maxEnVentana5) maxEnVentana5 = cuenta;
-        }
-
-        if (maxEnVentana5 == 4)
-        {
-            bono += board.Count == 3 ? 0.032 : 0.018;
-        }
-        else if (maxEnVentana5 == 3 && board.Count == 3 && Math.Abs(c0.Rank - c1.Rank) <= 4)
-        {
-            // Proyecto de escalera Backdoor en el Flop
-            bono += 0.016;
-        }
-
-        return Math.Min(0.09, bono);
-    }
-
-    private static void AcumularCartaEnProyecto(Card c, int[] conteoPalos, bool[] mascaraRangos)
-    {
-        int s = (int)c.Suit;
-        if (s >= 0 && s < 4) conteoPalos[s]++;
-        if (c.Rank >= 2 && c.Rank <= 14) mascaraRangos[c.Rank] = true;
-    }
-
-    // =================================================================================================
-    // MODULO 5: INFERENCIA DE LA RED DE VALOR MLP (16 -> 12 -> 3) EN C# PURO
-    // =================================================================================================
-    private void EvaluarRedDeValorMlp(
-        double equidadEfectiva,
-        double potOddsEfectivas,
-        PlayerObservation o,
-        ContextoTorneo ctx,
-        double vpipAgresor,
-        double agresionAgresor,
-        double foldRateMesa,
-        double potencialDraws,
-        double costoQuietudNorm,
-        double fuerzaPreflop,
-        out double deltaFold,
-        out double deltaCall,
-        out double deltaRaise)
-    {
-        _mlpX[0] = equidadEfectiva;
-        _mlpX[1] = potOddsEfectivas;
-        _mlpX[2] = equidadEfectiva - potOddsEfectivas;
-        _mlpX[3] = ((int)o.Street) / 3.0;
-        _mlpX[4] = o.MaxBetsPerStreet > 0 ? o.BetsThisStreet / (double)o.MaxBetsPerStreet : 0.0;
-        _mlpX[5] = ctx.RivalesActivos / 5.0;
-        _mlpX[6] = ctx.PosicionNorm;
-        _mlpX[7] = Clamp01(o.Pot / Math.Max(1.0, o.MyStack + o.Pot));
-        _mlpX[8] = vpipAgresor;
-        _mlpX[9] = agresionAgresor;
-        _mlpX[10] = foldRateMesa;
-        _mlpX[11] = potencialDraws * 10.0;
-        _mlpX[12] = costoQuietudNorm;
-        _mlpX[13] = ctx.PresionBurbuja;
-        _mlpX[14] = ctx.ProgresoMesa;
-        _mlpX[15] = fuerzaPreflop;
-
-        for (int j = 0; j < 12; j++)
-        {
-            double suma = _p[OffsetB1 + j];
-            int offset = OffsetW1 + j * 16;
-            for (int i = 0; i < 16; i++)
-            {
-                suma += _p[offset + i] * _mlpX[i];
-            }
-            _mlpH[j] = Math.Tanh(suma);
-        }
-
-        for (int k = 0; k < 3; k++)
-        {
-            double suma = _p[OffsetB2 + k];
-            for (int j = 0; j < 12; j++)
-            {
-                suma += _p[OffsetW2 + j * 3 + k] * _mlpH[j];
-            }
-            _mlpY[k] = Math.Tanh(suma);
-        }
-
-        deltaFold = _mlpY[0];
-        deltaCall = _mlpY[1];
-        deltaRaise = _mlpY[2];
-    }
-
-    // =================================================================================================
-    // MODULO 6: CONTROLADOR DE SUPERVIVENCIA TOP-3 (ICM DE 30 MANOS Y DESEMPATE STACKHISTORY)
-    // =================================================================================================
-    private static ContextoTorneo AnalizarContextoTorneo(PlayerObservation o)
-    {
-        ContextoTorneo ctx = new ContextoTorneo();
-        ctx.RivalesActivos = Math.Max(1, o.ActivePlayerCount - 1);
-
-        int conFichas = 0;
-        int mejorStackQueYo = 0;
-        int totalMiStackEfectivo = o.MyStack + o.MyCommittedThisHand;
-
-        int[] stacksMesa = new int[10];
-        int nSeats = o.Players != null ? o.Players.Count : 0;
-
-        for (int i = 0; i < nSeats; i++)
-        {
-            PublicPlayerState ps = o.Players[i];
-            if (ps == null) continue;
-            int stackTotal = ps.Stack + ps.CommittedThisHand;
-            if (stackTotal > 0 || ps.IsInHand)
-            {
-                stacksMesa[conFichas++] = stackTotal;
-                if (ps.Seat != o.Seat && stackTotal > totalMiStackEfectivo)
-                {
-                    mejorStackQueYo++;
-                }
-            }
-        }
-
-        ctx.JugadoresConFichas = Math.Max(2, conFichas);
-        ctx.MiPuestoActual = mejorStackQueYo + 1;
-        ctx.CuposClasificacion = Math.Max(1, Math.Min(3, ctx.JugadoresConFichas - 1));
-
-        // Ordenar stacks descendente para medir distancia a la burbuja de clasificacion Top-N
-        for (int i = 0; i < conFichas - 1; i++)
-        {
-            for (int j = i + 1; j < conFichas; j++)
-            {
-                if (stacksMesa[j] > stacksMesa[i])
-                {
-                    int tmp = stacksMesa[i];
-                    stacksMesa[i] = stacksMesa[j];
-                    stacksMesa[j] = tmp;
-                }
-            }
-        }
-
-        int idxBurbuja = Math.Min(conFichas - 1, ctx.CuposClasificacion);
-        int stackCorteEliminacion = conFichas > ctx.CuposClasificacion ? stacksMesa[idxBurbuja] : 0;
-        double bb = Math.Max(1, o.BigBlind);
-
-        ctx.MargenSobreBurbujaBb = (totalMiStackEfectivo - stackCorteEliminacion) / bb;
-        ctx.ProgresoMesa = Clamp01(o.HandNumber / 30.0);
-
-        // Recta final de la mesa (desde ManoInicioRectaFinal hasta la 30): proteger clasificacion Top-3 y regla de desempate StackHistory
-        bool rectaFinal = o.HandNumber >= ManoInicioRectaFinal;
-        ctx.EnZonaSeguraFinal = rectaFinal
-            && ctx.MiPuestoActual <= ctx.CuposClasificacion
-            && ctx.MargenSobreBurbujaBb >= 12.0;
-
-        ctx.NecesitaRemontar = rectaFinal
-            && ctx.MiPuestoActual > ctx.CuposClasificacion
-            && ctx.MargenSobreBurbujaBb < 0.0;
-
-        if (ctx.EnZonaSeguraFinal)
-        {
-            ctx.PresionBurbuja = 1.0;
-        }
-        else if (ctx.NecesitaRemontar)
-        {
-            ctx.PresionBurbuja = -1.0;
-        }
-        else
-        {
-            ctx.PresionBurbuja = Clamp(ctx.MargenSobreBurbujaBb / 40.0, -0.8, 0.8);
-        }
-
-        // Posicion relativa al boton entre jugadores activos
-        int n = Math.Max(2, nSeats);
-        int distBoton = (o.Seat - o.ButtonSeat + n) % n;
-        ctx.PosicionNorm = o.Seat == o.ButtonSeat ? 1.0 : Clamp01(distBoton / (double)Math.Max(1, n - 1));
-
-        // Verificar si actuamos de ultimos en el postflop entre los jugadores activos
-        ctx.EstoyEnPosicion = EsUltimoEnActuarPostflop(o);
-
-        return ctx;
-    }
-
-    private static bool EsUltimoEnActuarPostflop(PlayerObservation o)
-    {
-        if (o.Seat == o.ButtonSeat) return true;
-        if (o.Players == null || o.Players.Count == 0) return false;
-
-        int n = o.Players.Count;
-        int miOrden = DistanciaPostflopDesdeBoton(o.Seat, o.ButtonSeat, n);
-        for (int i = 0; i < n; i++)
-        {
-            PublicPlayerState ps = o.Players[i];
-            if (ps == null || ps.Seat == o.Seat || !ps.IsActive) continue;
-            int ordenRival = DistanciaPostflopDesdeBoton(ps.Seat, o.ButtonSeat, n);
-            if (ordenRival > miOrden) return false;
-        }
-        return true;
-    }
-
-    private static int DistanciaPostflopDesdeBoton(int seat, int buttonSeat, int totalSeats)
-    {
-        if (seat == buttonSeat) return totalSeats;
-        return (seat - buttonSeat + totalSeats) % totalSeats;
-    }
-
-    // =================================================================================================
-    // UTILIDADES DE EVALUACION ISOMORFICA Y PERFILAMIENTO
-    // =================================================================================================
-    private double EvaluarFuerzaPreflop(Card c0, Card c1)
-    {
-        return _p[OffsetPreflop + IndiceMatriz169(c0, c1)];
-    }
-
-    public static double EvaluarFuerzaPreflopIsomorfica(Card c0, Card c1)
-    {
-        return ParametrosBase[OffsetPreflop + IndiceMatriz169(c0, c1)];
-    }
-
-    private static int IndiceMatriz169(Card c0, Card c1)
-    {
-        int r0 = ClampInt(c0.Rank - 2, 0, 12);
-        int r1 = ClampInt(c1.Rank - 2, 0, 12);
-
-        int fila;
-        int col;
-        if (r0 == r1)
-        {
-            fila = r0;
-            col = r1;
-        }
-        else if (c0.Suit == c1.Suit)
-        {
-            // Suited: triangulo superior (fila < col)
-            fila = Math.Min(r0, r1);
-            col = Math.Max(r0, r1);
-        }
-        else
-        {
-            // Offsuit: triangulo inferior (fila > col)
-            fila = Math.Max(r0, r1);
-            col = Math.Min(r0, r1);
-        }
-
-        return fila * 13 + col;
-    }
-
-    private void ObtenerMetricasMesaActiva(
-        PlayerObservation o,
-        out double vpipAgresor,
-        out double agresionAgresor,
-        out double foldRateMesa,
-        out int cantidadActivos)
-    {
-        vpipAgresor = 0.28;
-        agresionAgresor = 0.32;
-        foldRateMesa = 0.38;
-        cantidadActivos = Math.Max(1, o.ActivePlayerCount - 1);
-
-        string nombreUltimoAgresor = null;
-        if (o.ActionHistory != null)
-        {
-            for (int i = o.ActionHistory.Count - 1; i >= 0; i--)
-            {
-                ActionRecord a = o.ActionHistory[i];
-                if (a.Seat != o.Seat && (a.Kind == ActionKind.Bet || a.Kind == ActionKind.Raise))
-                {
-                    nombreUltimoAgresor = a.PlayerName;
-                    break;
-                }
-            }
-        }
-
-        if (!string.IsNullOrEmpty(nombreUltimoAgresor) && _perfiles.TryGetValue(nombreUltimoAgresor, out PerfilRival pAgresor))
-        {
-            vpipAgresor = pAgresor.Vpip;
-            agresionAgresor = pAgresor.Agresion;
-        }
-
-        if (o.Players != null)
-        {
-            double sumaFold = 0.0;
-            int contados = 0;
-            for (int i = 0; i < o.Players.Count; i++)
-            {
-                PublicPlayerState ps = o.Players[i];
-                if (ps == null || ps.Seat == o.Seat || !ps.IsActive) continue;
-                if (!string.IsNullOrEmpty(ps.Name) && _perfiles.TryGetValue(ps.Name, out PerfilRival p))
-                {
-                    sumaFold += p.TasaFold;
-                    if (nombreUltimoAgresor == null)
-                    {
-                        vpipAgresor = p.Vpip;
-                        agresionAgresor = p.Agresion;
-                    }
-                }
-                else
-                {
-                    sumaFold += 0.38;
-                }
-                contados++;
-            }
-            if (contados > 0)
-            {
-                foldRateMesa = sumaFold / contados;
-            }
-        }
-    }
-
     private PerfilRival ObtenerOCrearPerfil(string nombre)
     {
-        if (!_perfiles.TryGetValue(nombre, out PerfilRival p))
-        {
-            p = new PerfilRival();
-            _perfiles[nombre] = p;
-        }
+        if (!_perfiles.TryGetValue(nombre, out PerfilRival p)) _perfiles[nombre] = p = new PerfilRival();
         return p;
     }
 
