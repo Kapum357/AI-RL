@@ -19,10 +19,10 @@ public sealed class jackpot : IPokerAgent, IHandObserver
     // Region autogenerada por el laboratorio de entrenamiento. No editar a mano.
     internal static readonly double[] ParametrosBase = new double[22]
     {
-        -0.0570, -0.0081, 0.4596, 0.6072, 1.1035, -0.9841, 
-        8.3011, 0.6404, -0.4996, -0.0450, 0.0234, 0.3565, 
-        -0.2517, 399.6006, -1.2199, 0.7754, -0.0648, 0.8704, 
-        0.1059, 0.5243, 0.2511, 0.7500
+        -0.0479, -0.0775, 0.3455, 0.5868, 1.0938, -1.1302, 
+        8.4811, 0.7630, -0.1638, 0.0259, -0.3726, 0.2832, 
+        -0.4992, 399.5848, -1.0664, 0.9035, 0.0260, 0.9053, 
+        0.0378, 0.1752, 0.5599, 0.9930
     };
     // </AUTO-PARAMS>
 
