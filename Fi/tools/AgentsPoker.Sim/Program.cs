@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using AgentsPoker.Core;
 using AgentsPoker.Core.Agents;
 using AgentsPoker.Sim;
@@ -95,14 +97,15 @@ static class Cli
         Verbose = p.Has("verbose"),
         Matches = p.Int("matches", 100),
         Tables = p.Int("tables", 0),
+        Sims = p.Int("sims", 0),
     };
 
-    static List<AgentSpec> Lineup(Args p, string dir, bool allowDefault)
+    static List<AgentSpec> Lineup(Args p, string dir, bool allowDefault, int sims = 0)
     {
         var specs = new List<AgentSpec>();
         if (p.Has("all"))
-            foreach (var f in AgentLoader.AgentFiles(dir)) specs.Add(Load(f, dir));
-        foreach (var a in p.All("agent").Concat(p.Positional)) specs.Add(Load(a, dir));
+            foreach (var f in AgentLoader.AgentFiles(dir)) specs.Add(Load(f, dir, sims));
+        foreach (var a in p.All("agent").Concat(p.Positional)) specs.Add(Load(a, dir, sims));
         foreach (var b in p.All("builtin"))
         {
             var parts = b.Split('*');
@@ -122,9 +125,9 @@ static class Cli
         return specs;
     }
 
-    static AgentSpec Load(string arg, string dir)
+    static AgentSpec Load(string arg, string dir, int sims = 0)
     {
-        var spec = AgentLoader.Resolve(arg, dir);
+        var spec = AgentLoader.Resolve(arg, dir, sims);
         var path = File.Exists(arg) ? arg : Path.Combine(dir, spec.Source);
         foreach (var w in AgentLoader.Warnings(path)) Console.WriteLine($"  aviso: {spec.Source} {w}");
         return new AgentSpec { Name = spec.Name, Source = spec.Source, Create = spec.Create };
@@ -203,18 +206,47 @@ Carpeta de agentes: " + dir);
     static int Bench(Args p, string dir)
     {
         var o = Options(p);
-        var lineup = Lineup(p, dir, allowDefault: true);
+        var lineup = Lineup(p, dir, allowDefault: true, sims: o.Sims);
         CheckSize(lineup);
-        var rng = o.Seed.HasValue ? new Random(o.Seed.Value) : new Random();
+        var baseSeed = o.Seed ?? new Random().Next();
         var stats = new Dictionary<string, AgentStats>();
+        var mergeLock = new object();
+        int completed = 0;
         var sw = Stopwatch.StartNew();
-        Console.WriteLine($"Bench: {o.Matches} mesas de {o.Hands} manos, asientos rotados al azar, timeout {(o.TimeoutMs > 0 ? o.TimeoutMs + " ms" : "OFF")}");
-        for (int m = 0; m < o.Matches; m++)
-        {
-            var seats = lineup.OrderBy(_ => rng.Next()).ToList();
-            Workbench.PlayTable(seats, o, rng.Next(), stats, false);
-            if ((m + 1) % Math.Max(1, o.Matches / 10) == 0) Console.Write($"\r  {m + 1}/{o.Matches} mesas...");
-        }
+        Console.WriteLine($"Bench: {o.Matches} mesas de {o.Hands} manos, asientos rotados al azar, timeout {(o.TimeoutMs > 0 ? o.TimeoutMs + " ms" : "OFF")}{(o.Sims > 0 ? $", sims {o.Sims}" : "")} ({Environment.ProcessorCount} hilos)");
+        Parallel.For(0, o.Matches,
+            () => new Dictionary<string, AgentStats>(),
+            (m, _, localStats) =>
+            {
+                var localRng = new Random(unchecked(baseSeed * 397 ^ m));
+                var seats = lineup.OrderBy(_ => localRng.Next()).ToList();
+                Workbench.PlayTable(seats, o, localRng.Next(), localStats, false);
+                int done = Interlocked.Increment(ref completed);
+                if (done % Math.Max(1, o.Matches / 10) == 0)
+                    lock (mergeLock) Console.Write($"\r  {done}/{o.Matches} mesas...");
+                return localStats;
+            },
+            localStats =>
+            {
+                lock (mergeLock)
+                {
+                    foreach (var kv in localStats)
+                    {
+                        if (!stats.TryGetValue(kv.Key, out var agg))
+                            stats[kv.Key] = agg = new AgentStats { Name = kv.Value.Name };
+                        agg.Tables += kv.Value.Tables;
+                        agg.Wins += kv.Value.Wins;
+                        agg.Qualified += kv.Value.Qualified;
+                        agg.RankSum += kv.Value.RankSum;
+                        agg.StackSum += kv.Value.StackSum;
+                        agg.Decisions += kv.Value.Decisions;
+                        agg.DecisionMsSum += kv.Value.DecisionMsSum;
+                        if (kv.Value.DecisionMsMax > agg.DecisionMsMax) agg.DecisionMsMax = kv.Value.DecisionMsMax;
+                        agg.Timeouts += kv.Value.Timeouts;
+                        agg.Errors += kv.Value.Errors;
+                    }
+                }
+            });
         Console.WriteLine($"\r  {o.Matches} mesas en {sw.Elapsed.TotalSeconds:F1}s            ");
         Workbench.PrintStats(stats.Values, o.StartingStack);
         return 0;

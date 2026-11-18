@@ -244,7 +244,7 @@ try {
                 --agent $riv `
                 --agent $riv `
                 --builtin "Random*2" `
-                --hands 30 --qualify 3 --matches $nMesas --seed 9001 --fast 2>&1 | Out-String
+                --hands 30 --qualify 3 --matches $nMesas --seed 9001 --fast --sims 250 2>&1 | Out-String
 
             $clasif = 0.0
             foreach ($linea in ($salida -split "`r?`n")) {

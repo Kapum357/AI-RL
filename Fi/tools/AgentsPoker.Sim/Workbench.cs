@@ -54,6 +54,7 @@ namespace AgentsPoker.Sim
         public bool Verbose;
         public int Matches = 100;
         public int Tables; // tournament: 0 = auto
+        public int Sims = 0;
     }
 
     public static class Workbench
