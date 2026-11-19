@@ -96,3 +96,48 @@ Calibrando velocidad de esta maquina...
     Rival real (JP2+Heur2+Station)                       cand  66.7%  base  60.0%  (+6.7% ± 3.5)
     Integrados (Heur5)                                   cand  69.3%  base  70.7%  (-1.3% ± 2.8)
     Espejo (FIbase2+JP+Heur+Station)                     cand  70.7%  base  64.0%  (+6.7% ± 3.6)
+  [git] Publicado.
+[ciclo 3 gen 1/29] fitness top-mu 0.773 | paso medio 0.077 max 0.085
+[ciclo 3 gen 2/29] fitness top-mu 0.801 | paso medio 0.077 max 0.085
+[latido 05:28:47] ciclo 3 gen 2/29 | entrenando | sesion 24/660 min
+[ciclo 3 gen 3/29] fitness top-mu 0.841 | paso medio 0.076 max 0.084
+[ciclo 3 gen 4/29] fitness top-mu 0.848 | paso medio 0.076 max 0.085
+[ciclo 3 gen 5/29] fitness top-mu 0.873 | paso medio 0.075 max 0.085
+[ciclo 3 gen 6/29] fitness top-mu 0.809 | paso medio 0.075 max 0.084
+[latido 05:29:47] ciclo 3 gen 6/29 | entrenando | sesion 25/660 min
+[ciclo 3 gen 7/29] fitness top-mu 0.868 | paso medio 0.075 max 0.084
+[ciclo 3 gen 8/29] fitness top-mu 0.873 | paso medio 0.074 max 0.084
+[ciclo 3 gen 9/29] fitness top-mu 0.761 | paso medio 0.074 max 0.084
+[ciclo 3 gen 10/29] fitness top-mu 0.761 | paso medio 0.073 max 0.085
+[latido 05:30:47] ciclo 3 gen 10/29 | entrenando | sesion 26/660 min
+[ciclo 3 gen 11/29] fitness top-mu 0.843 | paso medio 0.073 max 0.085
+[ciclo 3 gen 12/29] fitness top-mu 0.862 | paso medio 0.073 max 0.084
+[ciclo 3 gen 13/29] fitness top-mu 0.751 | paso medio 0.072 max 0.085
+[ciclo 3 gen 14/29] fitness top-mu 0.715 | paso medio 0.072 max 0.085
+[latido 05:31:47] ciclo 3 gen 14/29 | entrenando | sesion 27/660 min
+[ciclo 3 gen 15/29] fitness top-mu 0.795 | paso medio 0.071 max 0.085
+[ciclo 3 gen 16/29] fitness top-mu 0.848 | paso medio 0.071 max 0.084
+[ciclo 3 gen 17/29] fitness top-mu 0.693 | paso medio 0.070 max 0.083
+[latido 05:32:47] ciclo 3 gen 17/29 | entrenando | sesion 28/660 min
+[ciclo 3 gen 18/29] fitness top-mu 0.813 | paso medio 0.069 max 0.082
+[ciclo 3 gen 19/29] fitness top-mu 0.849 | paso medio 0.069 max 0.081
+[ciclo 3 gen 20/29] fitness top-mu 0.782 | paso medio 0.068 max 0.080
+[ciclo 3 gen 21/29] fitness top-mu 0.844 | paso medio 0.068 max 0.079
+[ciclo 3 gen 22/29] fitness top-mu 0.931 | paso medio 0.067 max 0.080
+[latido 05:33:47] ciclo 3 gen 22/29 | entrenando | sesion 29/660 min
+[ciclo 3 gen 23/29] fitness top-mu 0.749 | paso medio 0.067 max 0.079
+[ciclo 3 gen 24/29] fitness top-mu 0.768 | paso medio 0.066 max 0.079
+[ciclo 3 gen 25/29] fitness top-mu 0.721 | paso medio 0.066 max 0.079
+[latido 05:34:47] ciclo 3 gen 25/29 | entrenando | sesion 30/660 min
+[ciclo 3 gen 26/29] fitness top-mu 0.700 | paso medio 0.066 max 0.078
+[ciclo 3 gen 27/29] fitness top-mu 0.796 | paso medio 0.065 max 0.078
+[ciclo 3 gen 28/29] fitness top-mu 0.878 | paso medio 0.065 max 0.077
+[ciclo 3 gen 29/29] fitness top-mu 0.783 | paso medio 0.064 max 0.078
+[latido 05:35:47] ciclo 3 gen 29/29 | validando | sesion 31/660 min
+[latido 05:36:47] ciclo 3 gen 29/29 | validando | sesion 32/660 min
+  Ciclo 3: vs campeon -2.0% (z=-1.44) | vs baseline -0.9% (z=-0.56) -> MESETA (2/4)
+    Repo (MiAgente+Rival+JP+Heur2)                       cand  54.7%  base  60.7%  (-6.0% ± 3.8)
+    Ajenos (JPviejo+FIdegradado+Heur+Station+Raiser)     cand  82.7%  base  76.0%  (+6.7% ± 3.9)
+    Rival real (JP2+Heur2+Station)                       cand  65.3%  base  64.7%  (+0.7% ± 3.8)
+    Integrados (Heur5)                                   cand  68.7%  base  75.3%  (-6.7% ± 3.4)
+    Espejo (FIbase2+JP+Heur+Station)                     cand  62.7%  base  62.0%  (+0.7% ± 3.6)
