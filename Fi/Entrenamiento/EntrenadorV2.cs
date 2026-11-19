@@ -60,7 +60,7 @@ public static class EntrenadorV2
 
         if (args.Contains("--verificar")) return Verificar(rangos, baseline);
 
-        var arena = new Arena(Path.Combine(dirV2, "rivales"), Path.Combine(sdkDir, "Agents"));
+        var arena = new Arena(Path.Combine(dirV2, "rivales"), Path.Combine(sdkDir, "Agents"), baseline);
 
         EstadoV2 e = null;
         if (!reiniciar && File.Exists(rutaEstado)) e = EstadoV2.Cargar(rutaEstado);
@@ -127,6 +127,7 @@ public static class EntrenadorV2
 
                 var relojCiclo = Stopwatch.StartNew();
                 // ---- Generaciones del ciclo ----
+                arena.Campeon = e.Campeon;
                 while (e.GenEnCiclo < e.GensPorCiclo)
                 {
                     estadoActual = "entrenando";
@@ -191,6 +192,7 @@ public static class EntrenadorV2
                 if (promover)
                 {
                     e.Campeon = candidato;
+                    arena.Campeon = e.Campeon;
                     e.CicloCampeon = e.Ciclo;
                     e.Promociones++;
                     e.CiclosSinPromocion = 0;

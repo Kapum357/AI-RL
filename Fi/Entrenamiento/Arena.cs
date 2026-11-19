@@ -19,13 +19,18 @@ public sealed class Arena
     public const int SimsJackpot = 80;
     public const int ManosPorMesa = 30;
 
-    // Rivales de ENTRENAMIENTO: jackpot (el rival real del torneo) + agentes integrados.
+    // Rivales de ENTRENAMIENTO: jackpot (el rival real del torneo, congelado) + agentes integrados + autojuego.
+    // Autojuego: "FI_base" es SIEMPRE el FI original (nunca cambia) y "FI_camp" es el campeon actual, que solo cambia cuando
+    // una promocion supera la validacion. Asi FI practica contra agentes mas fuertes que los integrados sin perseguir un
+    // blanco movil como en el entrenamiento anterior (copias de si mismo + Hall of Fame sin validar).
     public static readonly (string Nombre, string[] Rivales)[] LineupsEntreno =
     {
         ("JP2+Heur2+Station", new[] { "jackpot", "jackpot", "Heuristic", "Heuristic", "Station" }),
         ("JP+Heur2+Raiser+Random", new[] { "jackpot", "Heuristic", "Heuristic", "Raiser", "Random" }),
         ("JP3+Heur+Station", new[] { "jackpot", "jackpot", "jackpot", "Heuristic", "Station" }),
         ("Heur3+Station+Raiser", new[] { "Heuristic", "Heuristic", "Heuristic", "Station", "Raiser" }),
+        ("FIbase+FIcamp+JP+Heur+Station", new[] { "FI_base", "FI_camp", "jackpot", "Heuristic", "Station" }),
+        ("FIbase2+JP2+Raiser", new[] { "FI_base", "FI_base", "jackpot", "jackpot", "Raiser" }),
     };
 
     // Rivales de VALIDACION: los dos primeros lineups tienen agentes que FI nunca ve al entrenar.
@@ -35,14 +40,20 @@ public sealed class Arena
         ("Ajenos (JPviejo+FIdegradado+Heur+Station+Raiser)", new[] { "jackpot_v0", "FI_degradado", "Heuristic", "Station", "Raiser" }),
         ("Rival real (JP2+Heur2+Station)", new[] { "jackpot", "jackpot", "Heuristic", "Heuristic", "Station" }),
         ("Integrados (Heur5)", new[] { "Heuristic", "Heuristic", "Heuristic", "Heuristic", "Heuristic" }),
+        ("Espejo (FIbase2+JP+Heur+Station)", new[] { "FI_base", "FI_base", "jackpot", "Heuristic", "Station" }),
     };
 
     // Cada fabrica recibe una semilla derivada de la mesa: los agentes con azar propio (Random) juegan igual para todos los candidatos.
     private readonly Dictionary<string, Func<int, IPokerAgent>> _catalogo = new Dictionary<string, Func<int, IPokerAgent>>(StringComparer.Ordinal);
     private readonly int _hilos = Math.Max(1, Environment.ProcessorCount);
 
-    public Arena(string dirRivales, string dirAgents)
+    /// <summary>Campeon actual (lo usa el rival "FI_camp"). Cambia solo al promover; se fija dentro de una generacion.</summary>
+    public double[] Campeon { get; set; }
+
+    public Arena(string dirRivales, string dirAgents, double[] baseline)
     {
+        _catalogo["FI_base"] = _ => new FI((double[])baseline.Clone(), SimsFI);
+        _catalogo["FI_camp"] = _ => new FI((double[])(Campeon ?? baseline).Clone(), SimsFI);
         _catalogo["jackpot"] = _ => new jackpot(jackpot.ParametrosBase, SimsJackpot);
         _catalogo["MiAgente"] = _ => new MiAgente();
         _catalogo["Rival"] = _ => new Rival();
