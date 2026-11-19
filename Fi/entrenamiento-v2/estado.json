@@ -6,7 +6,7 @@
   "GensPorCiclo": 29,
   "MesasPorCandidato": 96,
   "MesasPorSegundo": 43.71910402796856,
-  "MinutosTotales": 0,
+  "MinutosTotales": 69.00646275833333,
   "Cma": {
     "N": 182,
     "Lambda": 19,
@@ -1462,5 +1462,56 @@
       "Estado": "MESETA (4/4)"
     }
   ],
-  "Cert": null
+  "Cert": {
+    "MesasPorLineup": 250,
+    "CampeonVsBaseline": {
+      "Lineups": [
+        "Repo (MiAgente\u002BRival\u002BJP\u002BHeur2)",
+        "Ajenos (JPviejo\u002BFIdegradado\u002BHeur\u002BStation\u002BRaiser)",
+        "Rival real (JP2\u002BHeur2\u002BStation)",
+        "Integrados (Heur5)",
+        "Espejo (FIbase2\u002BJP\u002BHeur\u002BStation)"
+      ],
+      "Mesas": [
+        250,
+        250,
+        250,
+        250,
+        250
+      ],
+      "ClasifA": [
+        0.636,
+        0.836,
+        0.708,
+        0.692,
+        0.708
+      ],
+      "ClasifB": [
+        0.616,
+        0.716,
+        0.668,
+        0.644,
+        0.664
+      ],
+      "Diff": [
+        0.02,
+        0.12,
+        0.04,
+        0.048,
+        0.044
+      ],
+      "SE": [
+        0.02915131552412594,
+        0.024836816822602654,
+        0.02323271478206065,
+        0.023854983566623,
+        0.029593226186824917
+      ],
+      "DiffMedia": 0.05439999999999999,
+      "SEMedia": 0.011749459527858594,
+      "Z": 4.630000203074422
+    },
+    "Elegido": "campeon",
+    "Minutos": 17.266668363333334
+  }
 }
