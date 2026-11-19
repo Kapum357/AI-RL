@@ -24,19 +24,12 @@ public sealed class FI : IPokerAgent, IHandObserver
     private int _numLecturas;
 
 
-    // Buffers preasignados para inferencia MLP (cero allocs en heap por decision)
-    private readonly double[] _mlpX = new double[16];
-    private readonly double[] _mlpH = new double[12];
-    private readonly double[] _mlpY = new double[3];
 
     // Constantes de offset dentro del vector plano de parametros
+    // Sin red neuronal: 169 fuerzas preflop + 13 umbrales tacticos interpretables (cada uno con rango acotado al entrenar).
     internal const int OffsetPreflop = 0;       // 169 clases preflop (13x13)
-    internal const int OffsetW1 = 169;          // 192 pesos capa oculta (16x12)
-    internal const int OffsetB1 = 361;          // 12 sesgos capa oculta
-    internal const int OffsetW2 = 373;          // 36 pesos capa salida (12x3)
-    internal const int OffsetB2 = 409;          // 3 sesgos capa salida
-    internal const int OffsetEscalares = 412;   // 15 umbrales tacticos
-    internal const int TotalParametros = 427;
+    internal const int OffsetEscalares = 169;   // 13 umbrales tacticos
+    internal const int TotalParametros = 182;
 
     // Vector de parametros de esta instancia y presupuesto fijo de simulaciones (0 = reloj estandar)
     private readonly double[] _p;
@@ -52,46 +45,46 @@ public sealed class FI : IPokerAgent, IHandObserver
 
     // <AUTO-PESOS>
     // Region autogenerada por el laboratorio de entrenamiento. No editar a mano.
-    internal static readonly double[] ParametrosBase = new double[427]
+    internal static readonly double[] ParametrosBase = new double[182]
     {
-        2.1619, -2.4918, 0.6629, 0.9581, 0.2658, 0.7762, 2.1159, 0.0907, -5.4106, 1.0342, 4.0622, 4.0554, 
-        6.5132, -1.4389, 0.8091, 4.0130, -3.0422, 0.0858, 1.0092, 2.5353, -0.3297, -2.6671, -1.2262, -4.5876, 
-        4.3184, 3.1741, -1.7834, -3.9878, 0.7713, 6.3344, -0.1945, -3.7109, 2.2007, -1.0703, 2.3673, 0.3440, 
-        2.2466, 1.2760, 1.6879, -2.4735, 4.2528, 8.8324, 1.8893, 3.9272, 4.6399, 0.2354, 0.6619, 1.7243, 
-        2.6883, 1.0791, 0.3366, 0.8496, 0.9385, 3.7004, -2.0213, 4.4840, 0.6020, 0.6661, -1.7424, -2.6750, 
-        -2.2928, -4.8151, 1.8295, -0.2087, -6.5428, 2.8814, 1.2004, 2.7649, 4.4133, 5.0218, -1.1630, 0.7937, 
-        4.1489, -3.7618, 1.5540, -4.1027, 1.3377, -1.4169, -0.7496, 0.7196, -1.4186, 3.7236, -1.9069, -3.0862, 
-        1.6038, -2.4588, -0.0850, -1.0735, 1.5391, 2.0247, 3.8206, -0.7679, 0.2485, 1.5163, -0.5506, 0.7854, 
-        0.5888, 1.0432, -2.0019, -0.9170, 2.5462, 1.6259, 3.7491, 1.5951, -0.3446, -3.1562, 2.2015, -1.0841, 
-        0.6784, -1.6769, -0.7489, 8.7606, -2.5514, 2.6538, 5.8185, -0.2798, -3.8299, 2.0278, 2.0670, 0.7147, 
-        2.1223, 3.1916, -0.6789, 2.1298, 2.8316, -1.1319, 0.3016, 0.0761, 4.4321, 5.1008, -2.5425, 2.1094, 
-        -0.2610, 3.3949, 0.4147, -3.3145, -0.2570, 4.9705, -3.3520, -2.4054, -0.0502, 3.5566, 5.9766, 0.1856, 
-        0.3421, -1.0115, 1.1666, 1.0849, -1.0023, 5.7509, 0.8385, 1.6731, 0.9386, -1.7438, 1.2794, 1.9456, 
-        -1.5255, -1.9392, -0.6607, 2.0321, 0.4318, -3.5797, -0.5886, 2.2513, 0.4538, 0.2176, 1.5835, 0.7337, 
-        0.0524, 1.0730, -0.4737, 1.2320, -4.7173, -3.4449, -2.8678, 0.2329, -4.6152, -0.3476, 5.7177, 0.5082, 
-        -0.4249, 0.1511, -0.8674, 1.0945, 0.2639, 2.3277, -1.1127, 2.0255, -0.7988, -1.1342, 2.6414, 5.1668, 
-        -5.3635, -3.4470, -4.1543, 3.1265, -4.5037, -1.7857, -3.5716, -1.2925, 0.3729, -5.1405, 2.6732, 1.5066, 
-        -0.6738, 5.2466, 1.5562, 2.0130, -1.4166, -3.5012, -0.1231, 0.9094, 1.1088, -4.2414, 0.5687, 3.1641, 
-        2.0024, -0.6476, -2.1889, 0.0027, -7.9090, 1.1332, -2.1547, -0.6554, 3.2107, 0.2832, 2.4788, -2.1241, 
-        1.0223, 4.5668, -6.6850, -5.0395, -1.5399, 3.6576, -0.0403, -0.1440, 1.1378, -1.7097, 1.3527, 3.6768, 
-        -1.5780, 2.2349, 0.1458, -3.9461, 1.7539, 1.0557, 0.0838, 2.9842, -0.0671, -1.0256, 1.3578, -6.2021, 
-        -2.4392, -0.1949, 2.2278, 0.0187, -3.4110, -1.6527, 0.3236, 1.3050, -0.3688, 0.6509, 0.8707, -1.8972, 
-        0.0222, 4.5464, 0.0545, -0.2594, -3.9069, -0.7881, -0.3542, 2.5633, 0.1290, -2.0622, -8.4890, -1.5247, 
-        -4.9596, 0.2757, -1.7865, 1.2201, -0.0636, 1.2843, -0.3859, 4.4101, -1.6448, -4.9906, -1.5669, 3.2895, 
-        -3.4078, 1.7645, 2.5052, 1.8702, -3.7565, 3.3540, 3.6564, 4.1944, 4.0916, -0.0248, 0.5755, 4.2809, 
-        -4.7358, -2.7193, 5.6439, -3.1364, -3.1430, -2.5148, 0.8605, 2.4864, 2.6740, 2.1941, 2.5278, -1.4785, 
-        2.3230, -3.5610, -0.5875, 1.5422, 3.9344, 5.3231, 2.7375, -4.6279, 1.1890, -0.0405, -0.0623, 1.7695, 
-        0.3314, -1.3590, 0.0632, -1.2398, 0.1443, -0.7450, -0.2788, -0.5777, 4.8102, -2.1279, -0.5219, 2.9922, 
-        -6.0525, -1.8689, 0.5886, -0.1987, 2.7527, 2.5357, 0.9942, -2.7442, -1.3106, -0.2048, -0.8647, -0.9714, 
-        1.4385, 5.0786, -0.4505, -1.5630, 2.9152, -4.2714, 4.1685, -4.5708, -0.0542, 6.0474, 2.1525, -1.6975, 
-        2.5456, 1.9672, -2.7466, -0.6173, -3.5534, 0.6041, 2.2050, -1.3684, 1.3222, -1.9064, -4.7824, -3.4695, 
-        4.1208, 0.7094, -4.9733, 1.5433, -0.0273, -2.3917, 1.1315, -4.8764, -3.0153, -2.7024, -4.1184, -2.8911, 
-        -0.9082, 2.5097, -1.5244, 3.2887, -3.3920, 3.9624, -0.6180, 0.7605, -2.5484, 3.7655, -0.0897, 1.3709, 
-        0.6401, -2.9671, -0.1760, -0.4287, 5.0144, 3.9241, -0.9041, -2.2931, -1.1928, -3.0260, -1.4027, -1.8075, 
-        -6.7218, 5.1680, 0.8822, -1.5305, -2.9834, 4.2983, 3.2470, -1.2853, -2.7164, -2.1076, 0.0282, 2.8559, 
-        -3.3660, 4.1883, -0.8135, 6.0292, 1.4178, 0.2275, 2.1358
+        0.5000, 0.3000, 0.3100, 0.3300, 0.3000, 0.2900, 0.3100, 0.3400, 0.3800, 0.4100, 0.4500, 0.5000,
+        0.6000, 0.2100, 0.5300, 0.3400, 0.3700, 0.3400, 0.3200, 0.3300, 0.3600, 0.4000, 0.4300, 0.4700,
+        0.5200, 0.6200, 0.2200, 0.2500, 0.5600, 0.4100, 0.3900, 0.3600, 0.3600, 0.3800, 0.4200, 0.4500,
+        0.4900, 0.5400, 0.6400, 0.2400, 0.2800, 0.3200, 0.6000, 0.4400, 0.4200, 0.4000, 0.4100, 0.4400,
+        0.4700, 0.5100, 0.5600, 0.6700, 0.2000, 0.2400, 0.2900, 0.3500, 0.6300, 0.4700, 0.4500, 0.4500,
+        0.4700, 0.4900, 0.5300, 0.5800, 0.6600, 0.1900, 0.2200, 0.2600, 0.3300, 0.3800, 0.6700, 0.5100,
+        0.5000, 0.5100, 0.5300, 0.5600, 0.6100, 0.6900, 0.2100, 0.2300, 0.2600, 0.3000, 0.3600, 0.4200,
+        0.7100, 0.5600, 0.5700, 0.5800, 0.6000, 0.6400, 0.7200, 0.2400, 0.2600, 0.2800, 0.3100, 0.3500,
+        0.4100, 0.4700, 0.7600, 0.6300, 0.6400, 0.6600, 0.6900, 0.7600, 0.2800, 0.3000, 0.3200, 0.3400,
+        0.3700, 0.4200, 0.4800, 0.5500, 0.8100, 0.7200, 0.7400, 0.7700, 0.8300, 0.3100, 0.3300, 0.3500,
+        0.3700, 0.3900, 0.4400, 0.4900, 0.5600, 0.6500, 0.8600, 0.7800, 0.8100, 0.8600, 0.3500, 0.3700,
+        0.3900, 0.4100, 0.4300, 0.4700, 0.5200, 0.5800, 0.6700, 0.7100, 0.9100, 0.8500, 0.8900, 0.4000,
+        0.4200, 0.4400, 0.4600, 0.4900, 0.5200, 0.5600, 0.6200, 0.7000, 0.7500, 0.7900, 0.9500, 0.9300,
+        0.5100, 0.5300, 0.5500, 0.5800, 0.5700, 0.6000, 0.6400, 0.6800, 0.7600, 0.8000, 0.8400, 0.8900,
+        0.9900, 0.5900, 0.1600, 0.7600, 0.0600, 0.5800, 0.0700, 0.5400, 0.5000, 0.1400, 0.0600, 0.0300,
+        0.0450, 0.0250
     };
     // </AUTO-PESOS>
+
+    // Tabla preflop FIJA (la de los pesos hechos a mano) usada SOLO por el modelo de rangos de los rivales.
+    // Esta separada de ParametrosBase a proposito: el entrenamiento reescribe ParametrosBase, y el modelo de rivales
+    // no debe cambiar al reescribirlo (si cambiara, el FI entregado no seria el FI evaluado).
+    private static readonly double[] TablaRangoRivales = new double[169]
+    {
+        0.5000, 0.3000, 0.3100, 0.3300, 0.3000, 0.2900, 0.3100, 0.3400, 0.3800, 0.4100, 0.4500, 0.5000, 0.6000,
+        0.2100, 0.5300, 0.3400, 0.3700, 0.3400, 0.3200, 0.3300, 0.3600, 0.4000, 0.4300, 0.4700, 0.5200, 0.6200,
+        0.2200, 0.2500, 0.5600, 0.4100, 0.3900, 0.3600, 0.3600, 0.3800, 0.4200, 0.4500, 0.4900, 0.5400, 0.6400,
+        0.2400, 0.2800, 0.3200, 0.6000, 0.4400, 0.4200, 0.4000, 0.4100, 0.4400, 0.4700, 0.5100, 0.5600, 0.6700,
+        0.2000, 0.2400, 0.2900, 0.3500, 0.6300, 0.4700, 0.4500, 0.4500, 0.4700, 0.4900, 0.5300, 0.5800, 0.6600,
+        0.1900, 0.2200, 0.2600, 0.3300, 0.3800, 0.6700, 0.5100, 0.5000, 0.5100, 0.5300, 0.5600, 0.6100, 0.6900,
+        0.2100, 0.2300, 0.2600, 0.3000, 0.3600, 0.4200, 0.7100, 0.5600, 0.5700, 0.5800, 0.6000, 0.6400, 0.7200,
+        0.2400, 0.2600, 0.2800, 0.3100, 0.3500, 0.4100, 0.4700, 0.7600, 0.6300, 0.6400, 0.6600, 0.6900, 0.7600,
+        0.2800, 0.3000, 0.3200, 0.3400, 0.3700, 0.4200, 0.4800, 0.5500, 0.8100, 0.7200, 0.7400, 0.7700, 0.8300,
+        0.3100, 0.3300, 0.3500, 0.3700, 0.3900, 0.4400, 0.4900, 0.5600, 0.6500, 0.8600, 0.7800, 0.8100, 0.8600,
+        0.3500, 0.3700, 0.3900, 0.4100, 0.4300, 0.4700, 0.5200, 0.5800, 0.6700, 0.7100, 0.9100, 0.8500, 0.8900,
+        0.4000, 0.4200, 0.4400, 0.4600, 0.4900, 0.5200, 0.5600, 0.6200, 0.7000, 0.7500, 0.7900, 0.9500, 0.9300,
+        0.5100, 0.5300, 0.5500, 0.5800, 0.5700, 0.6000, 0.6400, 0.6800, 0.7600, 0.8000, 0.8400, 0.8900, 0.9900,
+    };
 
     // Percentil de cada clase de la matriz base (rango fijo del modelo de rivales; no depende del candidato).
     // Declarado despues de ParametrosBase (los inicializadores static se ejecutan en orden textual).
@@ -319,7 +312,7 @@ public sealed class FI : IPokerAgent, IHandObserver
             double factorEqr = estoyEnPosicion ? 1.04 : Math.Max(0.89, 0.96 - 0.025 * Math.Max(0, rivalesActivos - 1));
             double equidadEfectiva = Clamp01(EstimarEquidadConBeliefState(o, rivalesActivos, reloj) * factorEqr + potencialDraws);
 
-            double costoQuietudNorm = 0.0, potOddsEfectivas = 0.0;
+            double potOddsEfectivas = 0.0;
             if (o.ToCall > 0)
             {
                 int apuestasRestantesCap = Math.Max(0, o.MaxBetsPerStreet - o.BetsThisStreet);
@@ -327,42 +320,9 @@ public sealed class FI : IPokerAgent, IHandObserver
                 double sobrecosto = apuestasRestantesCap > 0 ? o.BetSize * 0.35 * probGuerra * Math.Min(2, apuestasRestantesCap) : 0.0;
                 double costoEfectivo = o.ToCall + sobrecosto;
                 double boteEfectivo = o.Pot + costoEfectivo;
-                costoQuietudNorm = Clamp01(costoEfectivo / Math.Max(1.0, o.BetSize * 2.5));
                 potOddsEfectivas = boteEfectivo <= 0.0 ? 0.0 : Clamp01(costoEfectivo / boteEfectivo);
             }
 
-            // 5. Inferencia Red Neuronal MLP
-            _mlpX[0] = equidadEfectiva;
-            _mlpX[1] = potOddsEfectivas;
-            _mlpX[2] = equidadEfectiva - potOddsEfectivas;
-            _mlpX[3] = ((int)o.Street) / 3.0;
-            _mlpX[4] = o.MaxBetsPerStreet > 0 ? o.BetsThisStreet / (double)o.MaxBetsPerStreet : 0.0;
-            _mlpX[5] = rivalesActivos / 5.0;
-            _mlpX[6] = posicionNorm;
-            _mlpX[7] = Clamp01(o.Pot / Math.Max(1.0, o.MyStack + o.Pot));
-            _mlpX[8] = vpipAgresor;
-            _mlpX[9] = agresionAgresor;
-            _mlpX[10] = foldRateMesa;
-            _mlpX[11] = potencialDraws * 10.0;
-            _mlpX[12] = costoQuietudNorm;
-            _mlpX[13] = presionBurbuja;
-            _mlpX[14] = progresoMesa;
-            _mlpX[15] = fuerzaPreflop;
-
-            for (int j = 0; j < 12; j++)
-            {
-                double suma = _p[OffsetB1 + j];
-                int off = OffsetW1 + j * 16;
-                for (int i = 0; i < 16; i++) suma += _p[off + i] * _mlpX[i];
-                _mlpH[j] = Math.Tanh(suma);
-            }
-            for (int k = 0; k < 3; k++)
-            {
-                double suma = _p[OffsetB2 + k];
-                for (int j = 0; j < 12; j++) suma += _p[OffsetW2 + j * 3 + k] * _mlpH[j];
-                _mlpY[k] = Math.Tanh(suma);
-            }
-            double deltaFold = _mlpY[0], deltaCall = _mlpY[1], deltaRaise = _mlpY[2];
 
             // 6. Seleccion de accion postflop y fold equity
             double equidadMediaNeutral = 1.0 / (rivalesActivos + 1.0);
@@ -371,14 +331,13 @@ public sealed class FI : IPokerAgent, IHandObserver
             bool contraManiaco = agresionAgresor > 0.54;
             if (contraManiaco && o.BetsThisStreet >= 2) umbralRaise += 0.05;
 
-            double impulsoMlpRaise = (deltaRaise - deltaCall) * _p[OffsetEscalares + 9];
-            double impulsoMlpCall = (deltaCall - deltaFold) * _p[OffsetEscalares + 10];
-            if (enZonaSeguraFinal) { umbralRaise += 0.08; impulsoMlpCall -= 0.03; }
+            double ajusteCallZonaSegura = 0.0;
+            if (enZonaSeguraFinal) { umbralRaise += 0.08; ajusteCallZonaSegura = -0.03; }
             else if (necesitaRemontar) umbralRaise -= 0.04;
 
             if (!o.IsFacingBet && o.CanRaise)
             {
-                if (equidadEfectiva + impulsoMlpRaise >= umbralRaise) return ActionType.RAISE;
+                if (equidadEfectiva >= umbralRaise) return ActionType.RAISE;
 
                 if (!enZonaSeguraFinal && rivalesActivos <= 2 && _numLecturas > 0)
                 {
@@ -398,15 +357,15 @@ public sealed class FI : IPokerAgent, IHandObserver
                 return ActionType.CALL;
             }
 
-            if (o.CanRaise && equidadEfectiva + impulsoMlpRaise >= umbralRaise + 0.05 * o.BetsThisStreet) return ActionType.RAISE;
+            if (o.CanRaise && equidadEfectiva >= umbralRaise + 0.05 * o.BetsThisStreet) return ActionType.RAISE;
             if (o.ToCall == 0) return ActionType.CALL;
 
-            double bonoBluffCatch = contraManiaco ? _p[OffsetEscalares + 11] : (agresionAgresor > 0.42 ? _p[OffsetEscalares + 12] : 0.0);
+            double bonoBluffCatch = contraManiaco ? _p[OffsetEscalares + 9] : (agresionAgresor > 0.42 ? _p[OffsetEscalares + 10] : 0.0);
             double bonoImpliedOdds = 0.0;
-            if (o.Street == Street.Flop && potencialDraws >= 0.07) bonoImpliedOdds = _p[OffsetEscalares + 13];
-            else if (o.Street == Street.Turn && potencialDraws >= 0.05) bonoImpliedOdds = _p[OffsetEscalares + 14];
+            if (o.Street == Street.Flop && potencialDraws >= 0.07) bonoImpliedOdds = _p[OffsetEscalares + 11];
+            else if (o.Street == Street.Turn && potencialDraws >= 0.05) bonoImpliedOdds = _p[OffsetEscalares + 12];
 
-            if (equidadEfectiva + bonoBluffCatch + bonoImpliedOdds + impulsoMlpCall >= potOddsEfectivas) return ActionType.CALL;
+            if (equidadEfectiva + bonoBluffCatch + bonoImpliedOdds + ajusteCallZonaSegura >= potOddsEfectivas) return ActionType.CALL;
             return ActionType.FOLD;
         }
         catch
@@ -738,11 +697,11 @@ public sealed class FI : IPokerAgent, IHandObserver
         double[] percentil = new double[169];
         for (int i = 0; i < 169; i++)
         {
-            double valor = ParametrosBase[i];
+            double valor = TablaRangoRivales[i];
             double combosMejores = 0;
             for (int j = 0; j < 169; j++)
             {
-                if (ParametrosBase[j] >= valor)
+                if (TablaRangoRivales[j] >= valor)
                 {
                     int f = j / 13, c = j % 13;
                     combosMejores += f == c ? 6 : (f < c ? 4 : 12);

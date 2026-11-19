@@ -2,6 +2,8 @@
 
 **`FI`** (`Agents/FI.cs`) es un agente competitivo de Inteligencia Artificial diseñado en **C# 9 / .NET Standard 2.1** para el torneo en vivo de **Limit Texas Hold'em 6-Max** sobre el motor **AgentsPoker.Core v0.3.0** (Arena en Unity/Mono con isomorfismo visual de los cuatro elementos: Fuego `♥`, Agua `♦`, Tierra `♣` y Aire `♠`, equivalente a [Elemental Poker Cards](https://www.thegamecrafter.com/games/elemental-poker-cards)). Su arquitectura combina principios formales de búsqueda adversaria y estados de creencia de Stuart Russell y Peter Norvig (*Artificial Intelligence: A Modern Approach*, 4.ª ed., 2022) con métodos de Diferencias Temporales, *Double Q-Learning* y trazas de elegibilidad holandesas de Richard S. Sutton y Andrew G. Barto (*Reinforcement Learning: An Introduction*, 2.ª ed.), junto con la literatura moderna de póker multijugador ([RLCard](https://github.com/brandonaltermatt/rlcard), [NoRegrets / Pluribus](https://github.com/conorarmstrong/pluribus), [Actor-Critic Multiplayer Poker](https://pmc.ncbi.nlm.nih.gov/articles/PMC9222241/)).
 
+> **Nota (entrenamiento v2):** la red neuronal MLP `16 → 12 → 3` que se describe en varias partes de este documento (tabla de la sección 1, diagrama de la sección 2, ADR-01 y ADR-03) **fue retirada de `Agents/FI.cs`**: eran 243 de los 427 parámetros y solo aportaba un empujón pequeño a la decisión postflop. FI conserva ahora **182 parámetros** (169 fuerzas preflop + 13 umbrales tácticos). Las descripciones de la MLP se dejan como historia del diseño; el comportamiento vigente está en la sección 3.
+
 ## 1. Propósito Estratégico y Diferenciación Competitiva en el Torneo
 
 A diferencia de los bots tradicionales diseñados para maximizar únicamente la ganancia asintótica en juegos de efectivo infinitos (`bb/100`), **`FI` resuelve el problema matemático real del torneo AgentsPoker**: clasificar sistemáticamente dentro del **Top 3 al cabo de 30 manos por mesa** (`TableMatch`, donde los stacks se reinician a `10 000` fichas en cada ronda eliminatoria y los empates se definen por `TieBreakRule.StackHistory`).
@@ -166,92 +168,42 @@ $$\text{PotOdds}_{\text{Quietud}} = \frac{\text{ToCall} + \Delta_{\text{Quietud}
 
 Simultáneamente, el motor evalúa dinámicamente el potencial de proyectos y *backdoors* en `GetAction` (ventana deslizante de 5 rangos para proyectos de escalera de hasta `+3.2%` en flop / `+1.8%` en turn / `+1.6%` backdoor, y proyectos de color de hasta `+3.5%` en flop / `+2.0%` en turn, acotados a un tope de `+9.0%`), modulados por el multiplicador de **realización de equidad posicional (`EQR`)** (`1.04` en posición frente a `0.89–0.96` fuera de posición) ([RiverOdds Math](https://riverodds.app/guides/), [Implied Odds Guide](https://www.888poker.com/magazine/strategy/implied-odds-beginners-guide)).
 
-## 3. Laboratorio de Entrenamiento Offline: Double Q-Learning + Trazas Holandesas $\text{TD}(\lambda)$
+## 3. Entrenamiento v2: convergente, acotado y sin sobreajuste
 
-```mermaid
-flowchart LR
-    subgraph SimEngine["🏟️ Entorno de Simulación de Alta Velocidad (Entrenamiento/Program.cs)"]
-        direction TB
-        Config["GameConfig.Training<br/><i>Sin timeout, stacks 10 000</i>"]
-        Mesa["PokerTable (6-Max)<br/><i>Mesa de entrenamiento acelerada</i>"]
-        Rivales["Batería de Rivales (rivales)<br/>• <b>jackpot</b> (Agente Co-Evolutivo)<br/>• <b>Station</b> (CallingStationAgent)<br/>• <b>Raiser</b> (AlwaysRaiseAgent)<br/>• <b>Random</b> (RandomAgent)"]
-        Config --> Mesa
-        Rivales --> Mesa
-    end
+### 3.1. Por qué se reemplazó el entrenamiento anterior
 
-    subgraph SondaAgente["🤖 AgenteSondaDoubleQ (Agente en Aprendizaje)"]
-        direction TB
-        Phi["Extractor de Características<br/><i>Vector de estado ϕ ∈ ℝ¹²</i>"]
-        Epsilon["Política ε-Greedy<br/><i>Exploración decayente</i>"]
-        Traces["Trazas Holandesas (Dutch Traces)<br/><i>λ = 0.72, γ = 0.98</i>"]
-        Phi --> Epsilon
-        Epsilon --> Traces
-    end
+La co-evolución anterior (ES + Adam sobre los 427 parámetros, incluida la MLP, `--auto` + `entrenar-auto.ps1`) **sobreajustó**. Un cribado de las 22 versiones históricas de `FI.cs` (`entrenamiento-v2/cribado_versiones.csv`) muestra que las versiones entrenadas solo ganan en el ecosistema donde se entrenaron (jackpot×3 + Random×2) y pierden 8–15 puntos de Clasif% frente a los pesos hechos a mano (`b718a6b`) en mesas con agentes integrados y del repo. Hubo cuatro causas:
 
-    subgraph DoubleQ["🧠 Núcleo Double Q-Learning + TD(λ)"]
-        direction TB
-        QA["Estimador Q_A<br/><i>Pesos salida (12x3)</i>"]
-        QB["Estimador Q_B<br/><i>Pesos salida (12x3)</i>"]
-        Update["Actualización Alternada (50/50)<br/><i>Elimina sesgo de sobreestimación</i>"]
-        Clip["Recorte de Error TD<br/><i>clip(δ_t, -1, 1)</i>"]
-        TerminalReward["Recompensa Terminal Suavizada<br/><i>r_norm = tanh(recompensaBb / 8.0)</i>"]
-        
-        Update --> Clip
-        Clip --> QA
-        Clip --> QB
-        TerminalReward --> Clip
-    end
+1. Rivales endogámicos: solo había clones de FI y jackpot más un poco de Random, sin agentes integrados.
+2. Un filtro de promoción de 40 mesas con z ≥ 1.28 (≈10 % de falsos positivos) se aplicó unas 2 600 veces y dejó 300 promociones, prácticamente las que daría el azar.
+3. La validación usaba siempre la semilla 9001 y la puntuación mezclaba FI con jackpot.
+4. Los parámetros no tenían límites: la tabla preflop perdió el orden (AA quedó en el puesto 108 de 169) y los umbrales salieron de rango.
 
-    subgraph Validacion["📊 Evaluación y Exportación C#"]
-        direction TB
-        FaseA["Fase A: Largo Plazo<br/><i>bb/100 asintótico & varianza</i>"]
-        FaseB["Fase B: Torneo 30 Manos<br/><i>Clasif% Top-3 en TableMatch</i>"]
-        ExportCode["Generación de Código C#<br/><i>PesosCapaSalida / ParametrosBase</i>"]
-        FaseA --> ExportCode
-        FaseB --> ExportCode
-    end
+### 3.2. Cómo funciona el entrenamiento v2 (`Entrenamiento/EntrenadorV2.cs`)
 
-    subgraph AutoEngine["🔄 Motor de Co-Evolución Iterativa (--auto)"]
-        direction TB
-        CoEvol["CoEvolutionEngine<br/><i>Paralelismo multi-hilo</i>"]
-        Storage["entrenamiento-auto/<br/><i>estado.json, historial.csv, hof/</i>"]
-        HOF["Hall of Fame<br/><i>Elitismo de checkpoints</i>"]
-        CoEvol <--> Storage
-        Storage <--> HOF
-    end
+| Pieza | Archivo | Qué hace |
+|---|---|---|
+| Rangos | `Rangos.cs` | Pone un rango con sentido a cada uno de los **182 parámetros** (FI ya no tiene red neuronal). Preflop en [0,1] a ±0.10 del valor hecho a mano, con orden obligatorio (parejas, suited ≥ offsuit, kickers). 13 umbrales tácticos con rango propio. |
+| Optimizador | `SepCma.cs` | sep-CMA-ES en el espacio normalizado; cada muestra se recorta y se repara. |
+| Mesas | `Arena.cs` | Todos los candidatos juegan las mismas mesas (números aleatorios comunes). Entrena contra `jackpot` + Heuristic/Station/Raiser/Random y valida contra MiAgente, Rival, un jackpot viejo y un FI degradado, que nunca aparecen al entrenar. |
+| Convergencia | `EntrenadorV2.cs` | Se organiza en ciclos de ~20 min. Valida comparando, en las mismas mesas y con semillas nuevas, al candidato contra el campeón y contra el **baseline fijo**. Promueve si z ≥ 2 y ningún lineup queda peor que el baseline. Para tras 4 ciclos sin mejora, cuando el paso del optimizador baja de 0.02, ante sobreajuste (z ≤ −2 dos veces → rollback) o al llegar al techo de horas. |
+| Certificación | `EntrenadorV2.cs` | Al final enfrenta campeón y baseline con el reloj real de FI y semillas nunca usadas. Solo escribe el campeón en `Agents/FI.cs` si le gana al baseline con z ≥ 1.0; ante la duda se queda el FI original. |
+| Informe | `Informe.cs` | Escribe `entrenamiento-v2/historial.csv`, `resumen_final.md` y `prompt_claude_word.md`, un prompt listo para que Claude en Word actualice el informe. |
 
-    Mesa <--> SondaAgente
-    SondaAgente --> DoubleQ
-    DoubleQ --> Validacion
-    ExportCode -.->|"Inserta en Agents/FI.cs"| FIClass["Agents/FI.cs<br/><i>ParametrosBase static readonly</i>"]
-    HOF -.->|"Inyecta mejores genomas"| FIClass
-    AutoEngine -.->|"Supervisa ciclos"| SimEngine
+Todo el estado se guarda en `entrenamiento-v2/estado.json` tras cada generación. Si el proceso se corta, el mismo comando lo reanuda.
 
-    classDef env fill:#E1F5FE,stroke:#0288D1,stroke-width:2px,color:#01579B;
-    classDef agent fill:#EDE7F6,stroke:#512DA8,stroke-width:2px,color:#311B92;
-    classDef qlearn fill:#FFF3E0,stroke:#F57C00,stroke-width:2px,color:#E65100;
-    classDef eval fill:#E8F5E9,stroke:#388E3C,stroke-width:2px,color:#1B5E20;
-    classDef auto fill:#FCE4EC,stroke:#C2185B,stroke-width:2px,color:#880E4F;
-    classDef dest fill:#ECEFF1,stroke:#455A64,stroke-width:2px,color:#263238;
+### 3.3. Entrenar toda la noche en un Codespace
 
-    class SimEngine,Config,Mesa,Rivales env;
-    class SondaAgente,Phi,Epsilon,Traces agent;
-    class DoubleQ,QA,QB,Update,Clip,TerminalReward qlearn;
-    class Validacion,FaseA,FaseB,ExportCode eval;
-    class AutoEngine,CoEvol,Storage,HOF auto;
-    class FIClass dest;
+```bash
+# 1. Crear el Codespace (4 núcleos, 4 h de tolerancia a inactividad; revisa antes tu cupo en github.com/settings/billing)
+gh codespace create -r Kapum357/AI-RL -b master -m standardLinux32gb --idle-timeout 240m
+# 2. En la terminal de VS Code del Codespace:
+bash Fi/entrenar-noche.sh            # techo de 11 h (el Codespace vive como máximo 12 h)
 ```
 
-El archivo `Entrenamiento/Program.cs` implementa un laboratorio completo de Aprendizaje por Refuerzo y validación estadística sobre el motor en modo de alta velocidad (`GameConfig.Training`):
+El script compila, entrena hasta converger, hace commit y push al final de cada ciclo, e imprime un latido por minuto. La salida de terminal reinicia el contador de inactividad. Si el Codespace se apaga, ábrelo de nuevo y corre el mismo comando: continúa donde quedó.
 
-1. **Actualización Asíncrona de Políticas (`APU` Multi-Agent Self-Play):** Para evitar la no-estacionariedad cuando múltiples agentes cambian su política simultáneamente ([Actor-Critic Multiplayer Poker](https://pmc.ncbi.nlm.nih.gov/articles/PMC9222241/)), `EntrenadorDoubleQTraces` sienta a `AgenteSondaDoubleQ` frente a la batería de 4 rivales configurados en `rivales`: `jackpot` (`jackpot.cs`), `Station` (`CallingStationAgent`), `Raiser` (`AlwaysRaiseAgent`) y `Random` (`RandomAgent`).
-2. **Eliminación del Sesgo de Maximización con *Double Q-Learning*:** Dado que el retorno de una mano de Limit Hold'em tiene una desviación estándar elevada ($\approx 18\text{ BB/100}$ en 6-Max, [TwoPlusTwo LHE FAQ](https://forumserver.twoplustwo.com/17/micro-small-stakes-limit/official-faq-everybody-read-951215/)), el algoritmo *Q-learning* estándar sobreestima sistemáticamente las acciones de alta varianza. Siguiendo a Sutton y Barto (§6.7), `EntrenadorDoubleQTraces` mantiene dos matrices de pesos independientes ($\mathbf{Q}_A$ y $\mathbf{Q}_B$), seleccionando la acción codiciosa con el estimador activo $a^* = \arg\max_a Q_A(s', a)$ y evaluando su valor objetivo con el estimador complementario $Q_B(s', a^*)$.
-3. **Asignación de Crédito Multi-Calle con Trazas de Elegibilidad Holandesas ($\text{TD}(\lambda)$):** Como la recompensa real (`res.Net[0] / BigBlind`) solo se observa al terminar la mano, el error de diferencias temporales $\delta_t$ se propaga hacia atrás desde el *river* hasta el *preflop* mediante **trazas holandesas (*Dutch traces*)** (Sutton & Barto, Cap. 12) con $\lambda = 0.72$, $\gamma = 0.98$ y recorte de error (*TD error clipping*) en $[-1, 1]$:
-
-$$\mathbf{e}_t = \gamma \lambda \mathbf{e}_{t-1} + \bigl(1 - \alpha \gamma \lambda (\mathbf{e}_{t-1}^\top \boldsymbol{\phi}_t)\bigr)\boldsymbol{\phi}_t, \quad \mathbf{w}_{t+1} = \mathbf{w}_t + \alpha \, \text{clip}(\delta_t, -1, 1) \, \mathbf{e}_t$$
-
-4. **Generación Automática de Código C# (`static readonly`):** Al concluir la fase de entrenamiento, `ImprimirBloqueStaticReadonlyConsola()` imprime en la terminal el bloque de pesos calculado como el promedio insesgado $\frac{1}{2}(\mathbf{Q}_A + \mathbf{Q}_B)$, listo para actualizar `ParametrosBase` dentro de `Agents/FI.cs`.
-5. **Motor de Co-Evolución Iterativa (`--auto`):** Fuera del torneo, `CoEvolutionEngine.Ejecutar` corre un bucle evolutivo continuo con persistencia en `entrenamiento-auto/` (`estado.json`, `historial.csv`, `hof/`), paralelismo multihilo y selección de genomas en el *Hall of Fame* para co-evolucionar los parámetros de `FI` y `jackpot`.
+Pruebas locales rápidas: `bash entrenar.sh 30` (lab A/B) o `dotnet run -c Release --project Entrenamiento -- --v2 --horas 0.3`.
 
 ## 4. Modelo de Seguridad Operacional, Resiliencia y ADRs
 

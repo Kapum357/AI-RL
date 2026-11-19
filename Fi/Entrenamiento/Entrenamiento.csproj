@@ -9,6 +9,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Agents\Agentes.csproj" />
+    <!-- Reutiliza AgentLoader (Roslyn) para cargar versiones viejas de agentes como rivales de validacion. -->
+    <ProjectReference Include="..\tools\AgentsPoker.Sim\AgentsPoker.Sim.csproj" />
   </ItemGroup>
   <Import Project="..\AgentsPoker.Core.props" />
 </Project>
