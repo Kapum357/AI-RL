@@ -1,0 +1,2 @@
+﻿Ciclo,Minutos,FitnessEntreno,PasoMedio,PasoMax,MesasPorLineup,DiffVsCampeon,ZVsCampeon,DiffVsBaseline,ZVsBaseline,Promovido,Estado
+1,14.6,0.7961,0.0993,0.1071,600,1.93,2.40,1.93,2.40,si,"NUEVO_CAMPEON"

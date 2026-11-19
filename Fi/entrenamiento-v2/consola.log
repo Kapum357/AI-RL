@@ -1,0 +1,53 @@
+Calibrando velocidad de esta maquina...
+  43.7 mesas/s con 4 hilos -> lambda 19, 96 mesas por candidato, 29 generaciones por ciclo (~42 s cada una)
+=== ENTRENAMIENTO FI v2 | ciclo 1 | techo de esta sesion 11.0 h | 182 parametros acotados (sin red neuronal) ===
+[ciclo 1 gen 1/29] fitness top-mu 0.748 | paso medio 0.146 max 0.148
+[ciclo 1 gen 2/29] fitness top-mu 0.850 | paso medio 0.142 max 0.144
+[ciclo 1 gen 3/29] fitness top-mu 0.812 | paso medio 0.139 max 0.142
+[ciclo 1 gen 4/29] fitness top-mu 0.794 | paso medio 0.136 max 0.140
+[latido 05:05:47] ciclo 1 gen 4/29 | entrenando | sesion 1/660 min
+[ciclo 1 gen 5/29] fitness top-mu 0.675 | paso medio 0.133 max 0.137
+[ciclo 1 gen 6/29] fitness top-mu 0.763 | paso medio 0.131 max 0.135
+[ciclo 1 gen 7/29] fitness top-mu 0.804 | paso medio 0.128 max 0.132
+[ciclo 1 gen 8/29] fitness top-mu 0.857 | paso medio 0.126 max 0.130
+[ciclo 1 gen 9/29] fitness top-mu 0.762 | paso medio 0.124 max 0.128
+[latido 05:06:47] ciclo 1 gen 9/29 | entrenando | sesion 2/660 min
+[ciclo 1 gen 10/29] fitness top-mu 0.781 | paso medio 0.122 max 0.127
+[ciclo 1 gen 11/29] fitness top-mu 0.717 | paso medio 0.121 max 0.126
+[ciclo 1 gen 12/29] fitness top-mu 0.865 | paso medio 0.120 max 0.124
+[ciclo 1 gen 13/29] fitness top-mu 0.770 | paso medio 0.118 max 0.123
+[latido 05:07:47] ciclo 1 gen 13/29 | entrenando | sesion 3/660 min
+[ciclo 1 gen 14/29] fitness top-mu 0.835 | paso medio 0.117 max 0.122
+[ciclo 1 gen 15/29] fitness top-mu 0.702 | paso medio 0.116 max 0.121
+[ciclo 1 gen 16/29] fitness top-mu 0.761 | paso medio 0.115 max 0.121
+[latido 05:08:47] ciclo 1 gen 16/29 | entrenando | sesion 4/660 min
+[ciclo 1 gen 17/29] fitness top-mu 0.851 | paso medio 0.114 max 0.120
+[ciclo 1 gen 18/29] fitness top-mu 0.854 | paso medio 0.113 max 0.119
+[ciclo 1 gen 19/29] fitness top-mu 0.766 | paso medio 0.111 max 0.117
+[ciclo 1 gen 20/29] fitness top-mu 0.776 | paso medio 0.110 max 0.115
+[latido 05:09:47] ciclo 1 gen 20/29 | entrenando | sesion 5/660 min
+[ciclo 1 gen 21/29] fitness top-mu 0.771 | paso medio 0.108 max 0.114
+[ciclo 1 gen 22/29] fitness top-mu 0.809 | paso medio 0.107 max 0.112
+[ciclo 1 gen 23/29] fitness top-mu 0.852 | paso medio 0.106 max 0.111
+[latido 05:10:47] ciclo 1 gen 23/29 | entrenando | sesion 6/660 min
+[ciclo 1 gen 24/29] fitness top-mu 0.849 | paso medio 0.105 max 0.110
+[ciclo 1 gen 25/29] fitness top-mu 0.907 | paso medio 0.104 max 0.110
+[ciclo 1 gen 26/29] fitness top-mu 0.748 | paso medio 0.103 max 0.108
+[ciclo 1 gen 27/29] fitness top-mu 0.814 | paso medio 0.101 max 0.107
+[latido 05:11:47] ciclo 1 gen 27/29 | entrenando | sesion 7/660 min
+[ciclo 1 gen 28/29] fitness top-mu 0.796 | paso medio 0.100 max 0.107
+[ciclo 1 gen 29/29] fitness top-mu 0.800 | paso medio 0.099 max 0.107
+[latido 05:12:47] ciclo 1 gen 29/29 | validando | sesion 8/660 min
+[latido 05:13:47] ciclo 1 gen 29/29 | validando | sesion 9/660 min
+  Resultado dudoso (z=1.88); ampliando a 600 mesas por lineup...
+[latido 05:14:47] ciclo 1 gen 29/29 | validando | sesion 10/660 min
+[latido 05:15:47] ciclo 1 gen 29/29 | validando | sesion 11/660 min
+[latido 05:16:47] ciclo 1 gen 29/29 | validando | sesion 12/660 min
+[latido 05:17:47] ciclo 1 gen 29/29 | validando | sesion 13/660 min
+[latido 05:18:47] ciclo 1 gen 29/29 | validando | sesion 14/660 min
+  Ciclo 1: vs campeon +1.9% (z=2.40) | vs baseline +1.9% (z=2.40) -> NUEVO_CAMPEON
+    Repo (MiAgente+Rival+JP+Heur2)                       cand  65.7%  base  64.7%  (+1.0% ± 1.7)
+    Ajenos (JPviejo+FIdegradado+Heur+Station+Raiser)     cand  77.7%  base  70.2%  (+7.5% ± 1.8)
+    Rival real (JP2+Heur2+Station)                       cand  67.8%  base  66.7%  (+1.2% ± 1.9)
+    Integrados (Heur5)                                   cand  64.8%  base  67.5%  (-2.7% ± 1.6)
+    Espejo (FIbase2+JP+Heur+Station)                     cand  65.3%  base  62.7%  (+2.7% ± 2.0)
