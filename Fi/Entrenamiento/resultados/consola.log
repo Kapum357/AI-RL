@@ -1,0 +1,85 @@
+Archimago cargado como caja negra (Entrenamiento/rivales/boss/); IHandObserver: si; en 22% de los lineups de entrenamiento y en la validacion/certificacion (mesa final).
+Calibrando velocidad de esta maquina (4 hilos)...
+  FI: 9.6 mesas/s -> 182 parametros, lambda 19, 45 mesas por candidato, 13 generaciones por ciclo (~89 s cada una)
+  PokerDaemon: 5.6 mesas/s -> 11 parametros, lambda 11, 46 mesas por candidato, 13 generaciones por ciclo (~90 s cada una)
+=== ENTRENAMIENTO UNIFICADO | --modo conjunto | agentes: FI + PokerDaemon | jackpot CONGELADO | ciclo 1 | sin limite de tiempo (convergencia real de FI) ===
+[ciclo 1 FI gen 1/13] fitness top-mu 0.717 | paso medio 0.146 max 0.148
+[latido 01:14:39] ciclo 1 | entrenando FI gen 2/13 | sesion 1 min
+[ciclo 1 FI gen 2/13] fitness top-mu 0.844 | paso medio 0.142 max 0.144
+[ciclo 1 FI gen 3/13] fitness top-mu 0.766 | paso medio 0.139 max 0.142
+[latido 01:15:39] ciclo 1 | entrenando FI gen 4/13 | sesion 2 min
+[ciclo 1 FI gen 4/13] fitness top-mu 0.700 | paso medio 0.136 max 0.139
+[latido 01:16:39] ciclo 1 | entrenando FI gen 5/13 | sesion 3 min
+[ciclo 1 FI gen 5/13] fitness top-mu 0.682 | paso medio 0.133 max 0.137
+[latido 01:17:39] ciclo 1 | entrenando FI gen 6/13 | sesion 4 min
+[ciclo 1 FI gen 6/13] fitness top-mu 0.682 | paso medio 0.131 max 0.134
+[latido 01:18:39] ciclo 1 | entrenando FI gen 7/13 | sesion 5 min
+[latido 01:19:39] ciclo 1 | entrenando FI gen 7/13 | sesion 6 min
+[ciclo 1 FI gen 7/13] fitness top-mu 0.588 | paso medio 0.129 max 0.132
+[ciclo 1 FI gen 8/13] fitness top-mu 0.761 | paso medio 0.126 max 0.130
+[latido 01:20:39] ciclo 1 | entrenando FI gen 9/13 | sesion 7 min
+[ciclo 1 FI gen 9/13] fitness top-mu 0.737 | paso medio 0.124 max 0.128
+[ciclo 1 FI gen 10/13] fitness top-mu 0.866 | paso medio 0.122 max 0.127
+[latido 01:21:39] ciclo 1 | entrenando FI gen 11/13 | sesion 8 min
+[ciclo 1 FI gen 11/13] fitness top-mu 0.815 | paso medio 0.121 max 0.126
+[latido 01:22:39] ciclo 1 | entrenando FI gen 12/13 | sesion 9 min
+[ciclo 1 FI gen 12/13] fitness top-mu 0.973 | paso medio 0.119 max 0.124
+[latido 01:23:39] ciclo 1 | entrenando FI gen 13/13 | sesion 10 min
+[latido 01:24:39] ciclo 1 | entrenando FI gen 13/13 | sesion 11 min
+[ciclo 1 FI gen 13/13] fitness top-mu 0.825 | paso medio 0.117 max 0.123
+[latido 01:25:39] ciclo 1 | entrenando PokerDaemon gen 1/13 | sesion 12 min
+[ciclo 1 PokerDaemon gen 1/13] fitness top-mu 0.561 | paso medio 0.140 max 0.158
+[latido 01:26:39] ciclo 1 | entrenando PokerDaemon gen 2/13 | sesion 13 min
+[latido 01:27:39] ciclo 1 | entrenando PokerDaemon gen 2/13 | sesion 14 min
+[ciclo 1 PokerDaemon gen 2/13] fitness top-mu 0.507 | paso medio 0.140 max 0.167
+[latido 01:28:39] ciclo 1 | entrenando PokerDaemon gen 3/13 | sesion 15 min
+[ciclo 1 PokerDaemon gen 3/13] fitness top-mu 0.546 | paso medio 0.129 max 0.155
+[latido 01:29:39] ciclo 1 | entrenando PokerDaemon gen 4/13 | sesion 16 min
+[latido 01:30:39] ciclo 1 | entrenando PokerDaemon gen 4/13 | sesion 17 min
+[ciclo 1 PokerDaemon gen 4/13] fitness top-mu 0.680 | paso medio 0.123 max 0.145
+[latido 01:31:39] ciclo 1 | entrenando PokerDaemon gen 5/13 | sesion 18 min
+[ciclo 1 PokerDaemon gen 5/13] fitness top-mu 0.664 | paso medio 0.122 max 0.145
+[latido 01:32:39] ciclo 1 | entrenando PokerDaemon gen 6/13 | sesion 19 min
+[ciclo 1 PokerDaemon gen 6/13] fitness top-mu 0.703 | paso medio 0.118 max 0.145
+[latido 01:33:39] ciclo 1 | entrenando PokerDaemon gen 7/13 | sesion 20 min
+[ciclo 1 PokerDaemon gen 7/13] fitness top-mu 0.706 | paso medio 0.112 max 0.139
+[latido 01:34:39] ciclo 1 | entrenando PokerDaemon gen 8/13 | sesion 21 min
+[ciclo 1 PokerDaemon gen 8/13] fitness top-mu 0.581 | paso medio 0.103 max 0.127
+[latido 01:35:39] ciclo 1 | entrenando PokerDaemon gen 9/13 | sesion 22 min
+[latido 01:36:39] ciclo 1 | entrenando PokerDaemon gen 9/13 | sesion 23 min
+[ciclo 1 PokerDaemon gen 9/13] fitness top-mu 0.610 | paso medio 0.096 max 0.124
+[latido 01:37:39] ciclo 1 | entrenando PokerDaemon gen 10/13 | sesion 24 min
+[ciclo 1 PokerDaemon gen 10/13] fitness top-mu 0.737 | paso medio 0.094 max 0.126
+[latido 01:38:39] ciclo 1 | entrenando PokerDaemon gen 11/13 | sesion 25 min
+[latido 01:39:39] ciclo 1 | entrenando PokerDaemon gen 11/13 | sesion 26 min
+[ciclo 1 PokerDaemon gen 11/13] fitness top-mu 0.770 | paso medio 0.097 max 0.139
+[latido 01:40:39] ciclo 1 | entrenando PokerDaemon gen 12/13 | sesion 27 min
+[ciclo 1 PokerDaemon gen 12/13] fitness top-mu 0.812 | paso medio 0.095 max 0.139
+[latido 01:41:39] ciclo 1 | entrenando PokerDaemon gen 13/13 | sesion 28 min
+[ciclo 1 PokerDaemon gen 13/13] fitness top-mu 0.738 | paso medio 0.095 max 0.142
+[latido 01:42:39] ciclo 1 | validando FI | sesion 29 min
+[latido 01:43:39] ciclo 1 | validando FI | sesion 30 min
+[latido 01:44:39] ciclo 1 | validando FI | sesion 31 min
+[latido 01:45:39] ciclo 1 | validando FI | sesion 32 min
+  Ciclo 1 FI: vs campeon -1.8% (z=-1.53) | vs baseline -1.8% (z=-1.53) -> MESETA (1/4)
+    Repo (MiAgente+Rival+JP+Heur2)                       cand  62.7%  base  62.0%  (+0.7% ± 2.9)
+    Ajenos (JPviejo+FIdegradado+Heur+Station+Raiser)     cand  75.3%  base  76.0%  (-0.7% ± 3.1)
+    Rivales reales (PDbase+JP2+Heur+Station)             cand  57.3%  base  64.7%  (-7.3% ± 3.0)
+    Integrados (Heur5)                                   cand  72.0%  base  71.3%  (+0.7% ± 2.0)
+    Espejo (FIbase2+PDbase+JP+Heur)                      cand  42.0%  base  42.7%  (-0.7% ± 3.1)
+    MesaFinal_Boss (Archimago+PDbase+JP+Heur2)           cand  22.7%  base  26.0%  (-3.3% ± 2.9)
+[latido 01:46:39] ciclo 1 | validando PokerDaemon | sesion 33 min
+[latido 01:47:39] ciclo 1 | validando PokerDaemon | sesion 34 min
+[latido 01:48:39] ciclo 1 | validando PokerDaemon | sesion 35 min
+[latido 01:49:39] ciclo 1 | validando PokerDaemon | sesion 36 min
+[latido 01:50:39] ciclo 1 | validando PokerDaemon | sesion 37 min
+[latido 01:51:39] ciclo 1 | validando PokerDaemon | sesion 38 min
+[latido 01:52:39] ciclo 1 | validando PokerDaemon | sesion 39 min
+[latido 01:53:39] ciclo 1 | validando PokerDaemon | sesion 40 min
+  Ciclo 1 PokerDaemon: vs campeon -3.8% (z=-1.98) | vs baseline -3.8% (z=-1.98) -> MESETA (1/4)
+    Repo (MiAgente+Rival+JP+Heur2)                       cand  55.3%  base  68.7%  (-13.3% ± 5.1)
+    Ajenos (JPviejo+FIdegradado+Heur+Station+Raiser)     cand  62.0%  base  69.3%  (-7.3% ± 4.3)
+    Rivales reales (PDbase+JP2+Heur+Station)             cand  65.3%  base  66.0%  (-0.7% ± 4.8)
+    Integrados (Heur5)                                   cand  66.0%  base  67.3%  (-1.3% ± 4.2)
+    Espejo (FIbase2+PDbase+JP+Heur)                      cand  51.3%  base  54.0%  (-2.7% ± 5.1)
+    MesaFinal_Boss (Archimago+PDbase+JP+Heur2)           cand  22.7%  base  20.0%  (+2.7% ± 4.4)
