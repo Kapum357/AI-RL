@@ -4,7 +4,7 @@
   "ConArchimago": true,
   "SemillaBase": 20261119,
   "Ciclo": 4,
-  "MinutosTotales": 0,
+  "MinutosTotales": 173.980773515,
   "Terminado": true,
   "MotivoParada": "Convergencia por meseta: 4 ciclos sin mejora significativa (z \u003E= 2)",
   "Agentes": [
@@ -1733,7 +1733,14 @@
           "Estado": "MESETA (4/4)"
         }
       ],
-      "Cert": null
+      "Cert": {
+        "MesasPorLineup": 0,
+        "CampeonVsBaseline": null,
+        "Elegido": "baseline",
+        "Escrito": false,
+        "Nota": "ningun candidato fue promovido",
+        "Minutos": 0
+      }
     },
     {
       "Nombre": "PokerDaemon",
@@ -2605,7 +2612,14 @@
           "Estado": "MESETA (4/4)"
         }
       ],
-      "Cert": null
+      "Cert": {
+        "MesasPorLineup": 0,
+        "CampeonVsBaseline": null,
+        "Elegido": "baseline",
+        "Escrito": false,
+        "Nota": "ningun candidato fue promovido",
+        "Minutos": 0
+      }
     }
   ]
 }
