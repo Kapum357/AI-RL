@@ -1,4 +1,4 @@
-# Reglas exactas del motor (AgentsPoker.Core v0.3.0)
+# Reglas exactas del motor (AgentsPoker.Core v0.4.0)
 
 Referencia detallada de cómo el motor aplica las reglas de **Limit Texas Hold'em**. Es el mismo motor que usa la Arena de Unity
 el día del torneo y el que usan `run.cmd` y `entrenar.cmd`. Para empezar a programar lee primero [LEEME.md](LEEME.md) y
@@ -68,6 +68,10 @@ Una excepción en `Initialize` también se captura: el agente sigue sentado.
 - **Al terminar la mano** (`IHandObserver.OnHandEnd`, opcional): historial completo, board, botes, neto por asiento y las cartas
   de **todos los que llegaron al showdown** (nadie puede esconder su mano en el showdown). Las cartas de quien se retiró nunca se
   revelan, y si todos se retiran ante una apuesta el ganador **no** muestra.
+- **Contexto de torneo** (`o.Match`, v0.4.0, nunca `null`): `IsFinalTable` (solo gana el 1.º), `Round`/`TotalRounds`,
+  `HandsRemaining` (manos que faltan **contando la actual**: 30 en la mano 1, 1 en la 30), `QualifyingSpots` (cuántos avanzan;
+  1 en la final) y `PlayersAtStart`. En mesas de práctica `IsFinalTable` es `false` (salvo `--final` en el workbench).
+  Detalle en [GUIA_AGENTES.md](GUIA_AGENTES.md#contexto-de-torneo-omatch-v040).
 - Todos los objetos son inmutables y se crean nuevos para cada decisión: puedes guardarlos.
 
 ## 6. Clasificación de una mesa (30 manos)
@@ -86,8 +90,10 @@ La mesa termina tras 30 manos o cuando quedan menos de 2 jugadores con fichas.
 - Por mesa avanzan los **top N** (normalmente 3; siempre se elimina al menos uno: N ≤ tamaño − 1).
 - Siguiente ronda: los clasificados se intercalan por puesto (todos los 1º, luego los 2º, …) y se reparten en mesas nuevas.
   Las fichas vuelven a 10 000.
-- **Mesa final** cuando quedan ≤ 6. Puede jugar el **Jefe Final "Archimago"** (= `SimpleHeuristicAgent`, el builtin `Heuristic`).
+- **Mesa final** cuando quedan ≤ 6. Puede jugar el **Jefe Final "Archimago"** (agente propio del build del torneo, con blueprint CFR, búsqueda EV y perfilado de rivales; **ya no** es el builtin `Heuristic`). Para entrenar contra él, ver `Entrenamiento/rivales/boss/LEEME.md`.
 - Cada mesa crea una **instancia nueva** de tu agente: lo que aprendas con `OnHandEnd` dura las manos de esa mesa.
+- Tu agente sabe en qué mesa está con `o.Match`: ronda, si es la **mesa final** (`IsFinalTable`), manos restantes y cuántos
+  clasifican. La Arena y `run.cmd tournament` le pasan los mismos valores.
 - Límite: **1000 ms reales** por `GetAction` y por `OnHandEnd`. La Arena corre en Unity (Mono), más lenta que .NET en tu PC.
 
 El organizador puede cambiar manos por mesa, clasificados por mesa y si juega el Jefe Final; el comando

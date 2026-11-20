@@ -1,4 +1,4 @@
-# AgentsPoker — Kit para crear y entrenar tu agente (SDK v0.3.0)
+# AgentsPoker — Kit para crear y entrenar tu agente (SDK v0.4.0)
 
 Tu misión: programar un **agente** (una clase C#) que juegue **Limit Texas Hold'em** contra los agentes de tus compañeros en un
 torneo en vivo. Este kit trae:
@@ -42,7 +42,7 @@ AgentsPoker-SDK/
 
    La primera vez tarda 1–2 minutos porque descarga el compilador (necesitas internet). Debes ver:
    ```
-   AgentsPoker.Core v0.3.0 | compilación como la Arena: C# 9 + .NET Standard 2.1
+   AgentsPoker.Core v0.4.0 | compilación como la Arena: C# 9 + .NET Standard 2.1
    Agentes en ...\Agents:
      MiAgente.cs              OK   MiAgente [OnHandEnd]
      Rival.cs                 OK   Rival
@@ -61,7 +61,7 @@ Verás cada mano como la vería un espectador (todas las cartas), las acciones, 
 y una tabla de estadísticas. Quita `--verbose` y `--hands 5` para jugar una mesa completa de 30 manos.
 
 Los **builtins** son rivales que trae el motor: `Fold`, `CheckFold`, `Station` (siempre paga), `Raiser` (siempre sube),
-`Random` y `Heuristic` (heurística simple; es el **Jefe Final** del torneo). `Heuristic*3` = tres copias.
+`Random` y `Heuristic` (heurística simple; ya **no** es el Jefe Final: Archimago es un agente propio del build del torneo). `Heuristic*3` = tres copias.
 
 ## 3. Crea tu agente
 
@@ -114,7 +114,8 @@ en el editor, pasa el mouse sobre cualquier propiedad para ver su descripción.
 | `.\run.cmd help` | todas las opciones |
 
 Opciones útiles: `--hands 30`, `--qualify 3`, `--seed 42` (misma semilla = misma partida, ideal para depurar),
-`--timeout 1000` (límite por decisión; el del torneo es 1000), `--fast` (sin límite de tiempo, más rápido).
+`--timeout 1000` (límite por decisión; el del torneo es 1000), `--fast` (sin límite de tiempo, más rápido),
+`--final` (en `match`/`bench`: simula la **mesa final**, tu agente ve `o.Match.IsFinalTable = true` y solo clasifica 1).
 
 Cómo leer la tabla de estadísticas:
 
@@ -130,6 +131,7 @@ Cómo leer la tabla de estadísticas:
 ```
 .\entrenar.cmd          (cada prueba corre 30 s)
 .\entrenar.cmd 300      (cada prueba corre 300 s: resultados más precisos)
+.\entrenar.cmd 30 --final   (la prueba B simula la mesa final: solo gana el 1.º)
 ```
 ```
 A) Largo plazo: 2,241 manos (75 manos/s)
@@ -156,7 +158,7 @@ B) Formato torneo: 68 mesas de 30 manos, 6 jugadores, top 3 clasifica
 
 - Mesas de **2 a 6** agentes, **30 manos** por mesa, **10 000 fichas** que se reinician en cada mesa.
 - Avanzan los **3 mejores** de cada mesa (o lo que fije el organizador). No gana quien acumula más en total: gana quien queda en
-  zona de clasificación mesa tras mesa. La mesa final decide el campeón; puede jugar el **Jefe Final** (= builtin `Heuristic`).
+  zona de clasificación mesa tras mesa. La mesa final decide el campeón; puede jugar el **Jefe Final** (Archimago, agente propio del build del torneo; no es el builtin `Heuristic`).
 - **1000 ms por decisión** (y por `OnHandEnd`). Si tardas más o lanzas una excepción, el motor juega por ti: CHECK si es gratis,
   si no **FOLD**, y el error sale en la pantalla del evento.
 - **La Arena corre en Unity (Mono), que es más lenta que .NET en tu PC.** Usa un presupuesto de tiempo con `Stopwatch`
@@ -164,6 +166,9 @@ B) Formato torneo: 68 mesas de 30 manos, 6 jugadores, top 3 clasifica
 - **Cada mesa crea una instancia nueva de tu agente**: lo que aprendas de los rivales con `OnHandEnd` dura las 30 manos de esa mesa.
   Identifica a los rivales por **nombre** (`PlayerNames`), no por asiento.
 - Tu agente debe funcionar con cualquier número de rivales (1 a 5).
+- **¿Es la mesa final?** Desde la v0.4.0 cada observación trae `o.Match` (nunca `null`): `IsFinalTable`, `Round`/`TotalRounds`,
+  `HandsRemaining` (cuenta la mano actual), `QualifyingSpots` (cuántos avanzan; 1 en la final). En rondas previas basta con
+  quedar en zona de clasificación; en la final solo vale el 1.º. Ejemplo en [GUIA_AGENTES.md](GUIA_AGENTES.md#contexto-de-torneo-omatch-v040).
 
 Detalles en [GUIA_AGENTES.md](GUIA_AGENTES.md) y [REGLAS.md](REGLAS.md).
 

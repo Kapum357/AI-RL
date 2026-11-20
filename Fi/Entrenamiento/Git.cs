@@ -11,17 +11,14 @@ public static class Git
 {
     private const int TimeoutSeg = 180;
 
-    public static void Publicar(string sdkDir, string mensaje)
+    /// <summary>Publica SOLO las rutas indicadas (resultados y agentes entrenados; nunca Agents/jackpot.cs).</summary>
+    public static void Publicar(string sdkDir, string[] rutas, string mensaje)
     {
         try
         {
             string raiz = Correr(sdkDir, "rev-parse --show-toplevel").Salida.Trim();
             if (string.IsNullOrEmpty(raiz)) { Console.WriteLine("  [git] No es un repositorio; no se publica."); return; }
-            string[] rutas =
-            {
-                Path.Combine(sdkDir, "entrenamiento-v2"),
-                Path.Combine(sdkDir, "Agents", "FI.cs"),
-            };
+            rutas = Array.FindAll(rutas, r => !Path.GetFileName(r).Equals("jackpot.cs", StringComparison.OrdinalIgnoreCase));
             string lista = " -- " + string.Join(" ", Array.ConvertAll(rutas, r => $"\"{r}\""));
 
             Correr(raiz, "add" + lista);

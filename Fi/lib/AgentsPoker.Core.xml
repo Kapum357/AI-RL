@@ -431,6 +431,12 @@
         <member name="P:AgentsPoker.Core.PlayerObservation.ActionHistory">
             <summary>Public actions of this hand so far, oldest first (empty if disabled in GameConfig).</summary>
         </member>
+        <member name="P:AgentsPoker.Core.PlayerObservation.Match">
+            <summary>
+            Tournament context: final table?, round, hands left (current hand included), how many advance. Never null
+            (standalone tables get <see cref="M:AgentsPoker.Core.MatchInfo.Standalone(System.Int32,System.Int32,System.Boolean,System.Int32)"/>). See <see cref="T:AgentsPoker.Core.MatchInfo"/> for the exact semantics.
+            </summary>
+        </member>
         <member name="M:AgentsPoker.Core.PlayerObservation.IsLegal(AgentsPoker.Core.ActionType)">
             <summary>True if <paramref name="a"/> is in <see cref="P:AgentsPoker.Core.PlayerObservation.LegalActions"/>.</summary>
         </member>
@@ -539,6 +545,9 @@
         <member name="P:AgentsPoker.Core.HandResult.TotalPot">
             <summary>All chips committed this hand (sum of Pots).</summary>
         </member>
+        <member name="P:AgentsPoker.Core.HandResult.Match">
+            <summary>Tournament context of this hand (same object the agents saw; never null).</summary>
+        </member>
         <member name="T:AgentsPoker.Core.IPokerTableListener">
             <summary>Optional hooks for the Unity Arena (animations, logs). All callbacks are synchronous, on the engine thread.</summary>
         </member>
@@ -642,6 +651,9 @@
         <member name="P:AgentsPoker.Core.HandSummary.StacksAfter">
             <summary>Stacks after the hand, by seat.</summary>
         </member>
+        <member name="P:AgentsPoker.Core.HandSummary.Match">
+            <summary>Tournament context of the hand that just ended (same values the agents saw during it; never null).</summary>
+        </member>
         <member name="M:AgentsPoker.Core.HandSummary.CardsOf(System.Int32)">
             <summary>Hole cards of a seat if they were revealed, else null.</summary>
         </member>
@@ -702,6 +714,104 @@
         <member name="M:AgentsPoker.Core.GameConfig.Validate">
             <summary>Throws <see cref="T:System.ArgumentException"/> if the values cannot make a valid game.</summary>
         </member>
+        <member name="T:AgentsPoker.Core.MatchInfo">
+            <summary>
+            Tournament context of the table being played (SDK v0.4.0). Immutable. Agents read it from
+            <see cref="P:AgentsPoker.Core.PlayerObservation.Match"/> (and <see cref="P:AgentsPoker.Core.HandSummary.Match"/>); it is never null.
+            <para>The organizer (Unity bracket, Sim <c>tournament</c>, <see cref="T:AgentsPoker.Core.TableMatch"/>) builds it with
+            <see cref="M:AgentsPoker.Core.MatchInfo.Tournament(System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)"/> or <see cref="M:AgentsPoker.Core.MatchInfo.Standalone(System.Int32,System.Int32,System.Boolean,System.Int32)"/> and the engine fills <see cref="P:AgentsPoker.Core.MatchInfo.HandsPlayed"/> for every hand.</para>
+            <para>Hand counting: <see cref="P:AgentsPoker.Core.MatchInfo.HandsPlayed"/> = hands already FINISHED before the current one, so during the first hand
+            it is 0 and <see cref="P:AgentsPoker.Core.MatchInfo.HandsRemaining"/> INCLUDES the hand being played (last hand: HandsRemaining == 1,
+            <see cref="P:AgentsPoker.Core.MatchInfo.IsLastHand"/> == true). <see cref="P:AgentsPoker.Core.HandSummary.Match"/> carries the same values as the hand it summarizes.</para>
+            <para>Use <see cref="P:AgentsPoker.Core.MatchInfo.IsFinalTable"/> to know whether this table crowns the champion; do not infer it from
+            <see cref="P:AgentsPoker.Core.MatchInfo.Round"/> == <see cref="P:AgentsPoker.Core.MatchInfo.TotalRounds"/> (a standalone practice table is round 1 of 1 but not a final unless the
+            organizer says so).</para>
+            </summary>
+        </member>
+        <member name="F:AgentsPoker.Core.MatchInfo.UnknownHands">
+            <summary>Value of <see cref="P:AgentsPoker.Core.MatchInfo.HandsToPlay"/> when the length of the match is unknown (bare <see cref="T:AgentsPoker.Core.PokerTable"/>).</summary>
+        </member>
+        <member name="F:AgentsPoker.Core.MatchInfo.UnknownQualifyingSpots">
+            <summary>Value of <see cref="P:AgentsPoker.Core.MatchInfo.QualifyingSpots"/> when the organizer did not say how many advance.</summary>
+        </member>
+        <member name="F:AgentsPoker.Core.MatchInfo.UnknownHandsRemaining">
+            <summary>Value of <see cref="P:AgentsPoker.Core.MatchInfo.HandsRemaining"/> when <see cref="P:AgentsPoker.Core.MatchInfo.HasHandLimit"/> is false.</summary>
+        </member>
+        <member name="F:AgentsPoker.Core.MatchInfo.FinalTableQualifyingSpots">
+            <summary>At the final table exactly one player wins the tournament.</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.IsTournament">
+            <summary>True when an organizer (bracket) created this context; false for practice / standalone tables.</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.IsFinalTable">
+            <summary>True when this table decides the champion (only 1st place counts). Set explicitly by the organizer.</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.Round">
+            <summary>1-based round of the bracket (1 for standalone tables).</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.TotalRounds">
+            <summary>Total rounds of the bracket, final included (1 for standalone tables).</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.TableNumber">
+            <summary>1-based number of this table inside its round.</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.TablesInRound">
+            <summary>Tables played in this round (1 at the final).</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.HandsToPlay">
+            <summary>Hands this table plays (30 in the TDD). <see cref="F:AgentsPoker.Core.MatchInfo.UnknownHands"/> (0) = no limit known.</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.HandsPlayed">
+            <summary>Hands of this match already finished before the current one (0 during the first hand).</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.QualifyingSpots">
+            <summary>How many players advance from this table (final table: 1). <see cref="F:AgentsPoker.Core.MatchInfo.UnknownQualifyingSpots"/> (0) = unknown.</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.PlayersAtStart">
+            <summary>Players with chips dealt into the first hand of this match (0 before the first hand).</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.HasHandLimit">
+            <summary>True when <see cref="P:AgentsPoker.Core.MatchInfo.HandsToPlay"/> is known.</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.HandsRemaining">
+            <summary>
+            Hands left INCLUDING the current one: HandsToPlay - HandsPlayed (30 on hand 1, 1 on hand 30).
+            <see cref="F:AgentsPoker.Core.MatchInfo.UnknownHandsRemaining"/> (-1) when <see cref="P:AgentsPoker.Core.MatchInfo.HasHandLimit"/> is false.
+            </summary>
+        </member>
+        <member name="P:AgentsPoker.Core.MatchInfo.IsLastHand">
+            <summary>The current hand is the last one of the match.</summary>
+        </member>
+        <member name="M:AgentsPoker.Core.MatchInfo.IsInLastHands(System.Int32)">
+            <summary>True when the current hand is one of the last <paramref name="hands"/> hands (false if the limit is unknown).</summary>
+        </member>
+        <member name="M:AgentsPoker.Core.MatchInfo.Tournament(System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)">
+            <summary>Context for a bracket table. <paramref name="isFinalTable"/> forces <see cref="P:AgentsPoker.Core.MatchInfo.QualifyingSpots"/> = 1.</summary>
+            <param name="round">1-based round.</param>
+            <param name="totalRounds">Total rounds (final included), &gt;= round.</param>
+            <param name="isFinalTable">This table crowns the champion.</param>
+            <param name="handsToPlay">Hands of this table (&gt;= 1).</param>
+            <param name="qualifyingSpots">How many advance (ignored at the final, which is always 1).</param>
+            <param name="tableNumber">1-based table number in the round.</param>
+            <param name="tablesInRound">Tables in this round.</param>
+            <param name="playersAtStart">Players seated; 0 = let the engine count them on the first hand.</param>
+        </member>
+        <member name="M:AgentsPoker.Core.MatchInfo.Standalone(System.Int32,System.Int32,System.Boolean,System.Int32)">
+            <summary>
+            Context for a single practice table (Sim <c>match</c>/<c>bench</c>, Entrenamiento, Arena debug): round 1 of 1,
+            <see cref="P:AgentsPoker.Core.MatchInfo.IsTournament"/> = false. <paramref name="isFinalTable"/> = true simulates a final (QualifyingSpots = 1).
+            </summary>
+            <param name="handsToPlay">Hands of the match; <see cref="F:AgentsPoker.Core.MatchInfo.UnknownHands"/> (0) = no limit.</param>
+            <param name="qualifyingSpots">How many advance; <see cref="F:AgentsPoker.Core.MatchInfo.UnknownQualifyingSpots"/> (0) = unknown.</param>
+            <param name="isFinalTable">Simulate a final table.</param>
+            <param name="playersAtStart">Players seated; 0 = let the engine count them on the first hand.</param>
+        </member>
+        <member name="M:AgentsPoker.Core.MatchInfo.ForHand(System.Int32,System.Int32)">
+            <summary>Copy for one hand (engine use).</summary>
+        </member>
+        <member name="M:AgentsPoker.Core.MatchInfo.ToString">
+            <summary>Readable one-liner for logs.</summary>
+        </member>
         <member name="T:AgentsPoker.Core.PokerTable">
             <summary>
             Headless Limit Hold'em table (2..10 seats). No Unity, no threads unless <see cref="F:AgentsPoker.Core.GameConfig.AgentTimeoutMs"/> &gt; 0.
@@ -730,6 +840,16 @@
         </member>
         <member name="P:AgentsPoker.Core.PokerTable.ButtonSeat">
             <summary>Button seat of the last/current hand (-1 before the first hand).</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.PokerTable.Match">
+            <summary>
+            Tournament context shown to agents in <see cref="P:AgentsPoker.Core.PlayerObservation.Match"/> (never null; default
+            <see cref="M:AgentsPoker.Core.MatchInfo.Standalone(System.Int32,System.Int32,System.Boolean,System.Int32)"/> with no hand limit). Setting it starts a new match: hands played before do not count
+            toward <see cref="P:AgentsPoker.Core.MatchInfo.HandsPlayed"/>. <see cref="T:AgentsPoker.Core.TableMatch"/> sets it for you. Only between hands.
+            </summary>
+        </member>
+        <member name="P:AgentsPoker.Core.PokerTable.MatchHandsPlayed">
+            <summary>Hands played since <see cref="P:AgentsPoker.Core.PokerTable.Match"/> was set (or since the table was created).</summary>
         </member>
         <member name="M:AgentsPoker.Core.PokerTable.#ctor(AgentsPoker.Core.GameConfig)">
             <summary>Creates a table. <paramref name="config"/> is copied and validated; null = tournament rules without timeout.</summary>
@@ -840,8 +960,27 @@
         <member name="P:AgentsPoker.Core.TableMatch.IsFinished">
             <summary>All hands played, or fewer than 2 seats have chips.</summary>
         </member>
+        <member name="F:AgentsPoker.Core.TableMatch.DefaultHandsToPlay">
+            <summary>Default hands per table (TDD Part 2).</summary>
+        </member>
+        <member name="F:AgentsPoker.Core.TableMatch.DefaultQualifiers">
+            <summary>Default number of seats that advance (TDD Part 2).</summary>
+        </member>
+        <member name="P:AgentsPoker.Core.TableMatch.Match">
+            <summary>Tournament context given to the agents (<see cref="P:AgentsPoker.Core.PlayerObservation.Match"/>); also set on <see cref="P:AgentsPoker.Core.TableMatch.Table"/>.</summary>
+        </member>
         <member name="M:AgentsPoker.Core.TableMatch.#ctor(AgentsPoker.Core.PokerTable,System.Int32,System.Int32)">
-            <summary>Creates a match on an already seated table.</summary>
+            <summary>
+            Creates a standalone match (practice table) on an already seated table:
+            agents see <see cref="M:AgentsPoker.Core.MatchInfo.Standalone(System.Int32,System.Int32,System.Boolean,System.Int32)"/>(handsToPlay, qualifiers), i.e. not a final table.
+            </summary>
+        </member>
+        <member name="M:AgentsPoker.Core.TableMatch.#ctor(AgentsPoker.Core.PokerTable,AgentsPoker.Core.MatchInfo)">
+            <summary>
+            Creates a match whose length and qualifiers come from <paramref name="match"/> (bracket tables: build it with
+            <see cref="M:AgentsPoker.Core.MatchInfo.Tournament(System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)"/>). <paramref name="match"/> must have a hand limit.
+            The context is set on <paramref name="table"/>, so it counts hands from now on.
+            </summary>
         </member>
         <member name="M:AgentsPoker.Core.TableMatch.IsFinalStretch(System.Int32)">
             <summary>True when the upcoming hand is one of the last <paramref name="lastHands"/> (e.g. 3 =&gt; hands 28-30: back to 1x speed).</summary>

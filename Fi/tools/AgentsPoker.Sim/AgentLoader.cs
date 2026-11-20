@@ -66,7 +66,7 @@ namespace AgentsPoker.Sim
                 : Enumerable.Empty<string>();
 
         /// <summary>Resolves "path.cs", "path.dll", "Name" (file in Agents/), with optional ":TypeName".</summary>
-        public static AgentSpec Resolve(string arg, string agentsDir, int sims = 0)
+        public static AgentSpec Resolve(string arg, string agentsDir)
         {
             string typeName = null;
             string target = arg;
@@ -91,7 +91,7 @@ namespace AgentsPoker.Sim
                     try
                     {
                         var t = AgentTypes(LoadAssembly(f)).FirstOrDefault(x => x.Name.Equals(target, StringComparison.OrdinalIgnoreCase));
-                        if (t != null) return SpecFor(t, f, sims);
+                        if (t != null) return SpecFor(t, f);
                     }
                     catch (AgentLoadException) { }
                 }
@@ -105,35 +105,15 @@ namespace AgentsPoker.Sim
             Type chosen = typeName == null ? types[0] : types.FirstOrDefault(t => t.Name.Equals(typeName, StringComparison.OrdinalIgnoreCase));
             if (chosen == null)
                 throw new AgentLoadException($"{Path.GetFileName(path)}: no contiene el tipo '{typeName}'. Tipos: {string.Join(", ", types.Select(t => t.Name))}");
-            return SpecFor(chosen, path, sims);
+            return SpecFor(chosen, path);
         }
 
-        private static AgentSpec SpecFor(Type t, string path, int sims = 0)
+        private static AgentSpec SpecFor(Type t, string path) => new AgentSpec
         {
-            if (sims > 0)
-            {
-                var ctor = t.GetConstructor(
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                    null,
-                    new[] { typeof(double[]), typeof(int) },
-                    null);
-                if (ctor != null)
-                {
-                    return new AgentSpec
-                    {
-                        Name = t.Name,
-                        Source = Path.GetFileName(path),
-                        Create = () => (IPokerAgent)ctor.Invoke(new object[] { null, sims }),
-                    };
-                }
-            }
-            return new AgentSpec
-            {
-                Name = t.Name,
-                Source = Path.GetFileName(path),
-                Create = () => (IPokerAgent)Activator.CreateInstance(t),
-            };
-        }
+            Name = t.Name,
+            Source = Path.GetFileName(path),
+            Create = () => (IPokerAgent)Activator.CreateInstance(t),
+        };
 
         public static AgentSpec Builtin(string name)
         {

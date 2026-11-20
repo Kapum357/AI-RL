@@ -1,6 +1,6 @@
 # Guía de desarrollo de agentes IA — Torneo Limit Texas Hold'em (ElementalPoker / AgentsPoker)
 
-> Basada en el documento original del profesor y **verificada contra el código real del motor** (`AgentsPoker.Core` v0.3.0, el
+> Basada en el documento original del profesor y **verificada contra el código real del motor** (`AgentsPoker.Core` v0.4.0, el
 > mismo que usa la Arena de Unity). Instalación y uso del kit: [LEEME.md](LEEME.md); reglas finas del motor: [REGLAS.md](REGLAS.md).
 > Los cambios respecto al texto original están al final
 > ([Correcciones](#9-correcciones-respecto-al-documento-original)).
@@ -68,6 +68,8 @@ Antes de decidir puedes saber exactamente qué es legal: `o.CanRaise`, `o.LegalA
 - Mesa: `Players` (lista de `PublicPlayerState`: `Seat, Name, Stack, CommittedThisStreet, CommittedThisHand, IsInHand,
   HasFolded, IsAllIn, IsButton, IsActive`), `ActionHistory` (acciones públicas de la mano), `SmallBlind`, `BigBlind`.
 - Atajos: `IsFacingBet`, `ActivePlayerCount`, `PotOdds` (= `ToCall / (Pot + ToCall)`).
+- Torneo (v0.4.0): `Match` (`MatchInfo`): ¿es la mesa final?, ronda, manos restantes, cuántos clasifican. Ver
+  [Contexto de torneo](#contexto-de-torneo-omatch-v040).
 
 **Visibilidad:**
 - **Durante la mano** tu agente solo ve sus 2 cartas, el board y la información pública (stacks de todos, apuestas, historial
@@ -94,10 +96,74 @@ agentes de la mesa. `HandSummary` (solo lectura):
 | `HandValues[seat]` | valor `HandEvaluator` de las manos reveladas (0 si no) |
 | `Actions` / `ActionsOn(street)` | todas las acciones (`Seat`, `PlayerName`, `Street`, `Kind`, `Amount`, `IsAllIn`…) incluidas ciegas |
 | `Pots`, `Winners`, `Net`, `StacksBefore`, `StacksAfter` | botes y ganadores, neto de fichas por asiento, stacks |
+| `Match` | contexto de torneo de esa mano (mismos valores que viste durante la mano) |
 
 Mismas reglas de seguridad que `GetAction`: si lanza excepción o tarda más de 1000 ms (torneo) se registra un error, pero **no**
 afecta tus fichas. Mantenlo rápido (actualizar contadores, no simular). Los agentes que no implementan la interfaz siguen
 funcionando igual.
+
+### Contexto de torneo: `o.Match` (v0.4.0)
+En las rondas previas **no hace falta ganar la mesa**: basta con terminar entre los `QualifyingSpots` primeros. En la **mesa
+final** solo cuenta el 1.er puesto. Por eso cada observación trae `o.Match` (`MatchInfo`, solo lectura, **nunca es `null`**):
+
+| Propiedad | Contenido |
+|---|---|
+| `IsFinalTable` | `true` si esta mesa decide al campeón (solo gana el 1.º). **Usa esto** para saber si es la final |
+| `IsTournament` | `true` en el torneo (Arena / `tournament` del workbench); `false` en mesas de práctica |
+| `Round`, `TotalRounds` | ronda actual (desde 1) y total de rondas, final incluida (práctica: 1 de 1) |
+| `TableNumber`, `TablesInRound` | número de tu mesa en la ronda y cuántas mesas hay (final: 1 de 1) |
+| `HandsToPlay` | manos de la mesa (30 en el torneo) |
+| `HandsPlayed` | manos **ya terminadas** antes de la actual (0 en la mano 1) |
+| `HandsRemaining` | manos que faltan **contando la actual**: 30 en la mano 1 … 1 en la mano 30 |
+| `IsLastHand`, `IsInLastHands(n)` | atajos: última mano / una de las últimas `n` |
+| `QualifyingSpots` | cuántos avanzan desde esta mesa (en la final siempre 1) |
+| `PlayersAtStart` | jugadores con fichas en la primera mano de esta mesa (el Jefe incluido si está) |
+
+Detalles:
+- `HandNumber` sigue existiendo; en el torneo coincide con `HandsPlayed + 1`.
+- **No deduzcas la final de `Round == TotalRounds`**: una mesa de práctica es "ronda 1 de 1" pero no es final. Usa `IsFinalTable`.
+- Si alguien usa un `PokerTable` suelto, sin organizador, `Match` es una mesa de práctica sin límite conocido:
+  `HasHandLimit == false`, `HandsRemaining == -1`, `QualifyingSpots == 0` (desconocido). Por eso usa `IsInLastHands(n)`
+  (devuelve `false` en ese caso) en vez de comparar `HandsRemaining <= n` a mano.
+- Cada mesa crea una instancia **nueva** de tu agente, así que en `Initialize` todavía no sabes la ronda: léela en `GetAction`.
+
+Ejemplo: jugar distinto en la final y cerca de la clasificación (C# 9):
+```csharp
+public ActionType GetAction(PlayerObservation o)
+{
+    var m = o.Match;                          // nunca es null
+    double equity = EstimarEquity(o);         // tu cálculo (Monte Carlo, tabla preflop...)
+    double umbralSubir = 0.60, umbralPagar = o.PotOdds;
+
+    if (m.IsFinalTable)
+    {
+        // Final: solo gana el 1.º. Con stack corto en las últimas manos hay que arriesgar.
+        if (m.IsInLastHands(5) && MiPuesto(o) > 1) { umbralSubir -= 0.10; umbralPagar -= 0.05; }
+    }
+    else if (m.IsInLastHands(5))
+    {
+        // Ronda previa: basta con quedar en el top QualifyingSpots.
+        if (MiPuesto(o) <= m.QualifyingSpots) { umbralSubir += 0.10; umbralPagar += 0.10; } // ya clasifico: no regalar fichas
+        else { umbralSubir -= 0.05; umbralPagar -= 0.05; }                                  // fuera de zona: arriesgar
+    }
+
+    if (equity >= umbralSubir && o.CanRaise) return ActionType.RAISE;
+    if (!o.IsFacingBet || equity >= umbralPagar) return ActionType.CALL;
+    return ActionType.FOLD;
+}
+
+// Puesto por fichas totales (stack + lo puesto en esta mano); 1 = líder.
+static int MiPuesto(PlayerObservation o)
+{
+    int mias = o.MyStack + o.MyCommittedThisHand, puesto = 1;
+    foreach (var p in o.Players)
+        if (p.Seat != o.Seat && p.Stack + p.CommittedThisHand > mias) puesto++;
+    return puesto;
+}
+```
+Para entrenar los dos modos: `.\run.cmd match ... --final` / `.\run.cmd bench ... --final` simulan la final
+(`IsFinalTable = true`, clasifica 1) y `.\run.cmd tournament ...` da a cada mesa su ronda real. En el laboratorio:
+`.\entrenar.cmd 30 --final`.
 
 ### Palos clásicos vs. elementos de la Arena
 
@@ -123,7 +189,7 @@ seguido de `c`, `d`, `h`, `s`.
 ## 4. Inicio rápido y banco de pruebas (workbench)
 
 ### 4.1 La plantilla `Agents/MiAgente.cs`
-Verificada contra el SDK v0.3.0: equity Monte Carlo vs rivales activos + pot odds, y perfil de rivales con `OnHandEnd`
+Verificada contra el SDK v0.4.0: equity Monte Carlo vs rivales activos + pot odds, y perfil de rivales con `OnHandEnd`
 (VPIP, agresión, showdowns). Cópiala, cambia el nombre de la clase y mejórala.
 
 ```csharp
@@ -280,7 +346,7 @@ dotnet run -c Release --project tools/AgentsPoker.Sim -- <comando> [opciones]
 | `check Agents/MiAgente.cs` | solo compilar y mostrar errores con línea/columna |
 | `match …` | una mesa (2–6 asientos); `--verbose` muestra cada mano, acciones, showdown y neto |
 | `bench …` | muchas mesas con asientos rotados → estadísticas |
-| `tournament …` | mini torneo con las reglas del bracket de Unity (mesas balanceadas, top N avanza, mesa final) |
+| `tournament …` | mini torneo con las reglas del bracket de Unity (mesas balanceadas, top N avanza, mesa final); cada mesa recibe su `o.Match` (ronda, final, clasifican) |
 | `speed 1000000` | velocidad del motor y del evaluador |
 
 Opciones:
@@ -288,11 +354,13 @@ Opciones:
 - `--builtin <Fold|CheckFold|Station|Raiser|Random|Heuristic>[*N]` (p. ej. `Heuristic*3`). `--all` = todos los de `Agents/`.
 - `--hands 30` · `--qualify 3` · `--seed 42` (repetible) · `--stack 10000` · `--timeout 1000` · `--fast` (sin timeout, para entrenar)
 - `--matches 100` (bench) · `--tables N` (torneo; 0 = automático) · `--verbose` · `--agents-dir <carpeta>`
+- `--final` (match/bench): tus agentes ven `o.Match.IsFinalTable = true` y solo clasifica 1 (simula la mesa final).
+  Sin `--final`, `match`/`bench` son mesas de práctica (`IsFinalTable = false`, clasifican `--qualify`).
 
 Ejemplos (salida real):
 ```
 > ... -- list
-AgentsPoker.Core v0.3.0 | compilación como la Arena: C# 9 + .NET Standard 2.1
+AgentsPoker.Core v0.4.0 | compilación como la Arena: C# 9 + .NET Standard 2.1
 Agentes en ...\Agents:
   MiAgente.cs              OK   MiAgente [OnHandEnd]
   Rival.cs                 OK   Rival
@@ -311,7 +379,7 @@ MiAgente             1   100.0    100.0     1.00     13,500     7.12     16.5   
 ...
 
 > ... -- match --agent MiAgente --builtin Heuristic*2 --hands 3 --verbose
-=== Mano 1 (botón MiAgente) ===
+=== Mano 1 | mesa de practica | quedan 3 manos | clasifican 2 | (botón MiAgente) ===
     [Preflop] Rival(s1) SmallBlind 10
     ...
   SHOWDOWN (cartas reveladas a TODOS los agentes vía IHandObserver.OnHandEnd):
@@ -320,9 +388,13 @@ MiAgente             1   100.0    100.0     1.00     13,500     7.12     16.5   
   Pot 70 -> Station
 
 > ... -- tournament --all --builtin Heuristic*3 --builtin Station*2 --builtin Raiser --builtin Random --seed 3
+Plan: 2 ronda(s): 9 en 2 mesa(s) -> final (6)
 ########## RONDA 1: 9 agentes, 2 mesa(s) (5 + 4) ##########
+  Mesa 1  [agentes ven: ronda 1/2 mesa 1/2 | quedan 30 manos | clasifican 3]:
   ...
 ########## MESA FINAL ##########
+  Mesa final  [agentes ven: MESA FINAL | quedan 30 manos | clasifican 1]:
+  ...
 *** CAMPEÓN: MiAgente ***
 ```
 Columnas de estadísticas: `Gana%` (1º de la mesa), `Clasif%` (quedó en el top N), `RankProm`, `StackProm`, `ms/dec` y
@@ -404,6 +476,9 @@ Para jugar muchas manos rápido usa `GameConfig.Training(seed)` (sin timeout); `
 | 115–120 | stacks de los asientos empezando por **mí** y en orden de mesa, `/ 10000` (0 si no hay asiento) |
 | 121–126 | 1 si ese asiento sigue activo (`IsActive`), mismo orden |
 | 127 | `HandNumber / 30` |
+
+> v0.4.0: el contexto de torneo (`o.Match`: `IsFinalTable`, `HandsRemaining`, `QualifyingSpots`) todavía **no** tiene índices
+> en este borrador; si tu red lo necesita, avisa al profesor para incluirlo en la versión final del contrato.
 
 **Salida:** tensor `[1, 3]` = logits/Q-values en orden `[FOLD, CALL, RAISE]`.
 La Arena (propuesta) aplicará máscara: `RAISE` se anula si `CanRaise == false`, y `FOLD` se anula si `ToCall == 0`; luego argmax.

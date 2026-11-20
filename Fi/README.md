@@ -172,38 +172,44 @@ Simultáneamente, el motor evalúa dinámicamente el potencial de proyectos y *b
 
 ### 3.1. Por qué se reemplazó el entrenamiento anterior
 
-La co-evolución anterior (ES + Adam sobre los 427 parámetros, incluida la MLP, `--auto` + `entrenar-auto.ps1`) **sobreajustó**. Un cribado de las 22 versiones históricas de `FI.cs` (`entrenamiento-v2/cribado_versiones.csv`) muestra que las versiones entrenadas solo ganan en el ecosistema donde se entrenaron (jackpot×3 + Random×2) y pierden 8–15 puntos de Clasif% frente a los pesos hechos a mano (`b718a6b`) en mesas con agentes integrados y del repo. Hubo cuatro causas:
+La co-evolución anterior (ES + Adam sobre los 427 parámetros, incluida la MLP, `--auto` + `entrenar-auto.ps1`) **sobreajustó**. Un cribado de las 22 versiones históricas de `FI.cs` (`Entrenamiento/resultados/historico-v2/cribado_versiones.csv`) muestra que las versiones entrenadas solo ganan en el ecosistema donde se entrenaron (jackpot×3 + Random×2) y pierden 8–15 puntos de Clasif% frente a los pesos hechos a mano (`b718a6b`) en mesas con agentes integrados y del repo. Hubo cuatro causas:
 
 1. Rivales endogámicos: solo había clones de FI y jackpot más un poco de Random, sin agentes integrados.
 2. Un filtro de promoción de 40 mesas con z ≥ 1.28 (≈10 % de falsos positivos) se aplicó unas 2 600 veces y dejó 300 promociones, prácticamente las que daría el azar.
 3. La validación usaba siempre la semilla 9001 y la puntuación mezclaba FI con jackpot.
 4. Los parámetros no tenían límites: la tabla preflop perdió el orden (AA quedó en el puesto 108 de 169) y los umbrales salieron de rango.
 
-### 3.2. Cómo funciona el entrenamiento v2 (`Entrenamiento/EntrenadorV2.cs`)
+### 3.2. Cómo funciona el entrenamiento unificado (`Entrenamiento/`)
+
+Una sola carpeta contiene el código, el estado (`Entrenamiento/resultados/`) y los rivales históricos (`Entrenamiento/rivales/`: `FI_degradado.cs`, `jackpot_v0.cs`). Dos modos:
+
+- `--modo solo-fi`: optimiza solo `Agents/FI.cs`; `PokerDaemon`, `jackpot` y los integrados quedan congelados.
+- `--modo conjunto` (`--agentes FI,PokerDaemon`): optimiza FI (prioritario) y, por ciclo, `Agents/PokerDaemon.cs` con su propio sep-CMA-ES y validación. `jackpot` queda congelado en ambos modos.
 
 | Pieza | Archivo | Qué hace |
 |---|---|---|
-| Rangos | `Rangos.cs` | Pone un rango con sentido a cada uno de los **182 parámetros** (FI ya no tiene red neuronal). Preflop en [0,1] a ±0.10 del valor hecho a mano, con orden obligatorio (parejas, suited ≥ offsuit, kickers). 13 umbrales tácticos con rango propio. |
-| Optimizador | `SepCma.cs` | sep-CMA-ES en el espacio normalizado; cada muestra se recorta y se repara. |
-| Mesas | `Arena.cs` | Todos los candidatos juegan las mismas mesas (números aleatorios comunes). Entrena contra `jackpot` (congelado) + Heuristic/Station/Raiser/Random + autojuego controlado (el FI original, siempre fijo, y el campeón actual, que solo cambia al promover). Valida contra MiAgente, Rival, un jackpot viejo y un FI degradado, que nunca aparecen al entrenar. |
-| Convergencia | `EntrenadorV2.cs` | Se organiza en ciclos de ~20 min. Valida comparando, en las mismas mesas y con semillas nuevas, al candidato contra el campeón y contra el **baseline fijo**. Promueve si z ≥ 2 y ningún lineup queda peor que el baseline. Para tras 4 ciclos sin mejora, cuando el paso del optimizador baja de 0.02, ante sobreajuste (z ≤ −2 dos veces → rollback) o al llegar al techo de horas. |
-| Certificación | `EntrenadorV2.cs` | Al final enfrenta campeón y baseline con el reloj real de FI y semillas nunca usadas. Solo escribe el campeón en `Agents/FI.cs` si le gana al baseline con z ≥ 1.0; ante la duda se queda el FI original. |
-| Informe | `Informe.cs` | Escribe `entrenamiento-v2/historial.csv`, `resumen_final.md` y `prompt_claude_word.md`, un prompt listo para que Claude en Word actualice el informe. |
+| Rangos | `IRangosAgente.cs`, `RangosFI.cs`, `RangosPokerDaemon.cs`, `RangosJackpot.cs` | Cada agente tiene `Reparar()` y `Validar()`. **FI**: 182 parámetros (preflop en [0,1] a ±0.10 del baseline con orden de dominancia; 13 umbrales tácticos; 3-bet ≥ call + 0.02). **PokerDaemon**: 11 (`KExploracion` [0.2, 1.5], `FactorSigma` [0.5, 2], modelo de rivales: umbrales [0, 0.98], pendiente pot odds [0.1, 1.5], temperaturas [0.01, 0.35]). **jackpot**: 22 parámetros con cotas lógicas, solo para futuras corridas. |
+| Agentes | `AgentesEntrenables.cs` | Descriptor de cada agente, escritor de `// <AUTO-PESOS>` y huellas SHA-256 de lo **intocable**: `PresupuestoSimulacionMs`, `TablaRangoRivales`, `PresupuestoMs`, `Preflop169` y la MLP postflop. La escritura se aborta si alguna huella cambia. |
+| Optimizador | `SepCma.cs` | sep-CMA-ES en el espacio normalizado; cada muestra se repara a la zona factible. |
+| Mesas | `Arena.cs` | Mesas de 30 manos con semillas compartidas (comparación pareada). Entrena contra `PokerDaemon_camp`, `jackpot` (congelado), **Archimago** (Jefe Final, congelado; 2 de 9 lineups = 22 %, jugados como **mesa final**: solo gana el 1.º), Heuristic/Station/Raiser/Random y autojuego (`FI_base` fijo + `FI_camp` validado), con 25 % de mesas de 4-5 jugadores. Valida contra MiAgente, Rival, `jackpot_v0`, `FI_degradado`, `PokerDaemon_base`, `jackpot`, Heuristic×5, espejo y `MesaFinal_Boss` (Archimago+PDbase+JP+Heur×2). |
+| Jefe Final | `CargadorArchimago.cs`, `BenchmarkArchimago.cs`, `rivales/boss/` | Carga a Archimago por reflexión desde `Assembly-CSharp.dll` (sin decompilar ni reimplementar). Si falta, el entrenamiento falla con mensaje claro; `--sin-archimago` es la única degradación y es explícita. `--probar-archimago` mide errores, latencia y throughput. |
+| Convergencia | `Entrenador.cs` | Ciclos de ~20 min. **La parada global depende solo de FI**: 4 ciclos sin promoción (z < 2; ampliación 150→600 mesas/lineup si 1 ≤ z < 2.5), paso CMA < 0.02, o z ≤ −2 dos ciclos seguidos (rollback al campeón). Sin límite de tiempo por defecto (`--max-horas N` es opcional). Si PokerDaemon converge o hace rollback, se congela localmente con su mejor campeón (sigue como rival) y FI continúa. |
+| Certificación | `Entrenador.cs` | Al final, cada agente entrenado enfrenta campeón y baseline con reloj real y semillas nuevas. Solo se escribe `Agents/<Agente>.cs` si z ≥ 1.0 y pasa `Validar()`. |
+| Verificación | `Verificacion.cs` | `--verificar` (rangos, 2 000 vectores aleatorios por agente) y `--prueba-humo` (estado, reanudación, AUTO-PESOS, latencia < 300 ms, `Agents/` intacto). |
+| Informe | `Informe.cs` | Escribe `resultados/historial.csv` y `resumen_final.md`, con Clasif%, **Gana%** (1.er puesto) y Top3% por lineup y una línea específica de la mesa final contra Archimago. |
 
-Todo el estado se guarda en `entrenamiento-v2/estado.json` tras cada generación. Si el proceso se corta, el mismo comando lo reanuda.
+Todo el estado se guarda de forma atómica en `Entrenamiento/resultados/estado.json` tras cada generación; si el proceso se corta, el mismo comando lo reanuda.
 
-### 3.3. Entrenar toda la noche en un Codespace
+### 3.3. Entrenar (local o en un Codespace)
 
 ```bash
-# 1. Crear el Codespace (4 núcleos, 4 h de tolerancia a inactividad; revisa antes tu cupo en github.com/settings/billing)
-gh codespace create -r Kapum357/AI-RL -b master -m standardLinux32gb --idle-timeout 240m
-# 2. En la terminal de VS Code del Codespace:
-bash Fi/entrenar-noche.sh            # techo de 11 h (el Codespace vive como máximo 12 h)
+# Solo FI
+bash entrenar.sh --entrenar --modo solo-fi --push
+# FI + PokerDaemon (jackpot congelado)
+bash entrenar.sh --entrenar --modo conjunto --agentes FI,PokerDaemon --push
 ```
 
-El script compila, entrena hasta converger, hace commit y push al final de cada ciclo, e imprime un latido por minuto. La salida de terminal reinicia el contador de inactividad. Si el Codespace se apaga, ábrelo de nuevo y corre el mismo comando: continúa donde quedó.
-
-Pruebas locales rápidas: `bash entrenar.sh 30` (lab A/B) o `dotnet run -c Release --project Entrenamiento -- --v2 --horas 0.3`.
+En Windows: `.\entrenar.cmd --entrenar --modo conjunto --agentes FI,PokerDaemon --push`. El histórico del entrenamiento v2 anterior está en `Entrenamiento/resultados/historico-v2/`. Pruebas rápidas: `bash entrenar.sh 30` (lab A/B) o `bash entrenar.sh --prueba-humo`.
 
 ## 4. Modelo de Seguridad Operacional, Resiliencia y ADRs
 

@@ -4,4 +4,10 @@ obj/
 .vs/
 TestResults/
 dist/
-entrenamiento-auto/*.tmp
+# The Unity .gitignore at the repo root ignores *.csproj / *.sln (Unity regenerates its own). The SDK projects are source: keep them.
+!*.csproj
+!*.sln
+
+# Jefe Final (Archimago): binario del build oficial del torneo, NO se versiona (ver Entrenamiento/rivales/boss/LEEME.md)
+Entrenamiento/rivales/boss/*
+!Entrenamiento/rivales/boss/LEEME.md

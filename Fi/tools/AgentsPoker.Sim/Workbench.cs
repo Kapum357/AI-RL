@@ -54,7 +54,7 @@ namespace AgentsPoker.Sim
         public bool Verbose;
         public int Matches = 100;
         public int Tables; // tournament: 0 = auto
-        public int Sims = 0;
+        public bool Final; // match/bench: agents see MatchInfo.IsFinalTable = true (only 1st place counts)
     }
 
     public static class Workbench
@@ -65,7 +65,15 @@ namespace AgentsPoker.Sim
             public List<AgentSpec> Seats;
         }
 
-        public static TableOutcome PlayTable(IReadOnlyList<AgentSpec> seats, RunOptions o, int? seed, Dictionary<string, AgentStats> stats, bool verbose)
+        /// <summary>Qualifiers of a table: at least 1, at most seats - 1; the final table always crowns 1.</summary>
+        public static int QualifiersFor(int seats, int qualify, bool final)
+            => final ? MatchInfo.FinalTableQualifyingSpots : Math.Max(1, Math.Min(qualify, seats - 1));
+
+        /// <summary>Context of a single practice table (match / bench): standalone, final only with --final.</summary>
+        public static MatchInfo PracticeMatch(int seats, RunOptions o)
+            => MatchInfo.Standalone(o.Hands, QualifiersFor(seats, o.Qualify, o.Final), o.Final, seats);
+
+        public static TableOutcome PlayTable(IReadOnlyList<AgentSpec> seats, RunOptions o, int? seed, Dictionary<string, AgentStats> stats, bool verbose, MatchInfo info = null)
         {
             var cfg = GameConfig.Tournament(seed);
             cfg.AgentTimeoutMs = o.TimeoutMs;
@@ -79,8 +87,7 @@ namespace AgentsPoker.Sim
                 catch (Exception e) { throw new AgentLoadException($"{s.Name}: el constructor lanzó {e.GetType().Name}: {e.Message}"); }
                 table.Seat(new TimedAgent(agent, st), s.Name);
             }
-            int q = Math.Max(1, Math.Min(o.Qualify, seats.Count - 1));
-            var match = new TableMatch(table, o.Hands, q);
+            var match = new TableMatch(table, info ?? PracticeMatch(seats.Count, o));
             HandResult r;
             while ((r = match.PlayNext()) != null)
             {
@@ -114,7 +121,7 @@ namespace AgentsPoker.Sim
         public static void PrintHand(PokerTable t, HandResult r)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"=== Mano {r.HandNumber} (botón {t.GetName(r.ButtonSeat)}) ===");
+            sb.AppendLine($"=== Mano {r.HandNumber} | {Describe(r.Match)} | (botón {t.GetName(r.ButtonSeat)}) ===");
             sb.AppendLine("  [vista espectador: todas las cartas]");
             for (int i = 0; i < t.SeatCount; i++)
                 if (r.HoleCards[i] != null) sb.AppendLine($"  {t.GetName(i),-14} {r.HoleCards[i][0]} {r.HoleCards[i][1]}   stack {r.StacksBefore[i]}");
@@ -144,6 +151,11 @@ namespace AgentsPoker.Sim
             Console.Write(sb.ToString());
         }
 
+        /// <summary>One-liner of what the agents see in PlayerObservation.Match.</summary>
+        public static string Describe(MatchInfo m)
+            => (m.IsFinalTable ? "MESA FINAL" : m.IsTournament ? $"ronda {m.Round}/{m.TotalRounds} mesa {m.TableNumber}/{m.TablesInRound}" : "mesa de practica")
+               + $" | quedan {(m.HasHandLimit ? m.HandsRemaining.ToString() : "?")} manos | clasifican {m.QualifyingSpots}";
+
         public static void PrintStats(IEnumerable<AgentStats> stats, int stack)
         {
             Console.WriteLine();
@@ -165,19 +177,51 @@ namespace AgentsPoker.Sim
             return sizes;
         }
 
+        /// <summary>One round of the bracket: players, tables, and whether it is the final.</summary>
+        public readonly struct RoundPlan
+        {
+            public RoundPlan(int players, int tables, bool final) { Players = players; Tables = tables; IsFinal = final; }
+            public int Players { get; }
+            public int Tables { get; }
+            public bool IsFinal { get; }
+        }
+
+        /// <summary>Max seats per tournament table (TDD: 6-max).</summary>
+        public const int MaxSeatsPerTable = 6;
+
+        public static int AutoTables(int players) => players <= MaxSeatsPerTable ? 1 : (int)Math.Ceiling(players / (double)MaxSeatsPerTable);
+
+        /// <summary>Whole bracket known in advance (same rules as the loop below), so every table knows Round / TotalRounds.</summary>
+        public static List<RoundPlan> PlanRounds(int players, int firstTables, int qualify)
+        {
+            var plan = new List<RoundPlan>();
+            int tables = firstTables;
+            while (true)
+            {
+                bool final = tables == 1 && players <= MaxSeatsPerTable;
+                plan.Add(new RoundPlan(players, tables, final));
+                if (final) return plan;
+                int next = Distribute(players, tables).Sum(size => QualifiersFor(size, qualify, false));
+                players = next;
+                tables = AutoTables(players);
+            }
+        }
+
         public static void Tournament(List<AgentSpec> entrants, RunOptions o, Dictionary<string, AgentStats> stats)
         {
             int n = entrants.Count;
             if (n < 2) throw new AgentLoadException("El torneo necesita al menos 2 agentes.");
-            int tables = o.Tables > 0 ? o.Tables : (n <= 6 ? 1 : (int)Math.Ceiling(n / 6.0));
+            int tables = o.Tables > 0 ? o.Tables : AutoTables(n);
             if (tables > n / 2) throw new AgentLoadException($"{tables} mesas para {n} agentes: alguna quedaría con menos de 2.");
-            if (n > tables * 6) throw new AgentLoadException($"{n} agentes no caben en {tables} mesas (máx 6).");
+            if (n > tables * MaxSeatsPerTable) throw new AgentLoadException($"{n} agentes no caben en {tables} mesas (máx 6).");
             var rng = o.Seed.HasValue ? new Random(o.Seed.Value) : new Random();
             var current = entrants.OrderBy(_ => rng.Next()).ToList(); // random draw for round 1
             int round = 1, seedBase = o.Seed ?? rng.Next();
+            var plan = PlanRounds(n, tables, o.Qualify);
+            Console.WriteLine($"Plan: {plan.Count} ronda(s): " + string.Join(" -> ", plan.Select(p => p.IsFinal ? $"final ({p.Players})" : $"{p.Players} en {p.Tables} mesa(s)")));
             while (true)
             {
-                bool final = tables == 1 && current.Count <= 6;
+                bool final = plan[round - 1].IsFinal;
                 Console.WriteLine();
                 Console.WriteLine(final ? "########## MESA FINAL ##########" : $"########## RONDA {round}: {current.Count} agentes, {tables} mesa(s) ({string.Join(" + ", Distribute(current.Count, tables))}) ##########");
                 var buckets = Enumerable.Range(0, tables).Select(_ => new List<AgentSpec>()).ToList();
@@ -186,9 +230,11 @@ namespace AgentsPoker.Sim
                 for (int t = 0; t < tables; t++)
                 {
                     var seats = buckets[t];
-                    var opts = new RunOptions { Hands = o.Hands, Qualify = final ? 1 : Math.Max(1, Math.Min(o.Qualify, seats.Count - 1)), TimeoutMs = o.TimeoutMs, StartingStack = o.StartingStack, Verbose = o.Verbose };
-                    var outcome = PlayTable(seats, opts, seedBase + round * 100 + t, stats, o.Verbose);
-                    Console.WriteLine(final ? "  Mesa final:" : $"  Mesa {t + 1}:");
+                    int q = QualifiersFor(seats.Count, o.Qualify, final);
+                    var opts = new RunOptions { Hands = o.Hands, Qualify = q, TimeoutMs = o.TimeoutMs, StartingStack = o.StartingStack, Verbose = o.Verbose, Final = final };
+                    var info = MatchInfo.Tournament(round, plan.Count, final, o.Hands, q, t + 1, tables, seats.Count);
+                    var outcome = PlayTable(seats, opts, seedBase + round * 100 + t, stats, o.Verbose, info);
+                    Console.WriteLine((final ? "  Mesa final" : $"  Mesa {t + 1}") + $"  [agentes ven: {Describe(info)}]:");
                     foreach (var s in outcome.Standings)
                         Console.WriteLine($"    #{s.Rank} {seats[s.Seat].Name,-16} {s.Stack,7:N0}{(s.Qualifies ? (final ? "  CAMPEÓN" : "  -> avanza") : "")}{(s.TiedOnStack ? "  [desempate: " + s.TieBreak + "]" : "")}");
                     qualifiersPerTable.Add(outcome.Standings.Where(s => s.Qualifies).Select(s => seats[s.Seat]).ToList());
@@ -203,8 +249,9 @@ namespace AgentsPoker.Sim
                 for (int r = 0; r < 6; r++)
                     foreach (var q in qualifiersPerTable) if (r < q.Count) next.Add(q[r]);
                 current = next;
-                tables = current.Count <= 6 ? 1 : (int)Math.Ceiling(current.Count / 6.0);
+                tables = AutoTables(current.Count);
                 round++;
+                if (plan[round - 1].Players != current.Count) throw new InvalidOperationException("Bracket plan out of sync.");
             }
         }
     }

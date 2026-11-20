@@ -12,8 +12,13 @@ using AgentsPoker.Core.Agents;
 
 // =====================================================================================================
 // LABORATORIO DE FI (AgentsPoker SDK v0.3.0)
-//   dotnet run -c Release --project Entrenamiento -- [segundos]   -> pruebas rapidas A/B contra jackpot e integrados
-//   dotnet run -c Release --project Entrenamiento -- --v2 [...]   -> entrenamiento v2 convergente (ver EntrenadorV2.cs)
+//   dotnet run -c Release --project Entrenamiento -- [segundos]          -> prueba rapida A/B (original del profesor)
+//   dotnet run -c Release --project Entrenamiento -- --entrenar [...]    -> entrenamiento unificado (ver Entrenador.cs)
+//       --modo solo-fi | conjunto (defecto: conjunto = --agentes FI,PokerDaemon; jackpot siempre congelado)
+//       --mesas-cert 250  --push  --reiniciar  --max-horas N (opcional; por defecto sin limite: converge FI)
+//   dotnet run -c Release --project Entrenamiento -- --verificar         -> autoprueba de rangos de FI, PokerDaemon y jackpot
+//   dotnet run -c Release --project Entrenamiento -- --prueba-humo       -> smoke test (estado, reanudacion, AUTO-PESOS, latencia)
+// Estado, logs e informes: Entrenamiento/resultados/ | rivales historicos: Entrenamiento/rivales/
 // =====================================================================================================
 
 Func<IPokerAgent> crearMiAgente = () => new FI();
@@ -28,11 +33,14 @@ var rivales = new List<(string Nombre, Func<IPokerAgent> Crear)>
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-if (args.Any(a => a.Equals("--v2", StringComparison.OrdinalIgnoreCase)))
-    return EntrenadorV2.Ejecutar(args);
+if (OpcionesEntrenamiento.EsEntrenamiento(args))
+    return Entrenador.Ejecutar(args);
 
-double segundos = args.Length > 0 ? double.Parse(args[0], CultureInfo.InvariantCulture) : 30;
-Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Version.ToString(3)} | Agente: FI | {segundos} s por fase");
+// Prueba rapida: [segundos] (defecto 30) y --final (SDK v0.4.0: la fase B simula la mesa final, solo gana el 1.o).
+bool mesaFinal = args.Any(a => a.Equals("--final", StringComparison.OrdinalIgnoreCase));
+string argSegundos = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
+double segundos = argSegundos != null ? double.Parse(argSegundos, CultureInfo.InvariantCulture) : 30;
+Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Version.ToString(3)} | Agente: FI | {segundos} s por fase{(mesaFinal ? " | MESA FINAL" : "")}");
 
 // -----------------------------------------------------------------------------------------------------
 // FASE A: LARGO PLAZO — bb/100 en modo Training (sin timeout = maxima velocidad)
@@ -75,7 +83,7 @@ Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Ve
     var rng = new Random(7);
     int mesas = 0, clasifica = 0, gana = 0;
     long rankSuma = 0, stackSuma = 0;
-    int clasificanPorMesa = Math.Min(3, rivales.Count);
+    int clasificanPorMesa = mesaFinal ? MatchInfo.FinalTableQualifyingSpots : Math.Min(3, rivales.Count);
     var reloj = Stopwatch.StartNew();
     while (reloj.Elapsed.TotalSeconds < segundos)
     {
@@ -85,7 +93,9 @@ Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Ve
 
         var mesa = new PokerTable(GameConfig.Training(seed: rng.Next()));
         foreach (var a in asientos) mesa.Seat(a.Crear(), a.Nombre);
-        var partida = new TableMatch(mesa, handsToPlay: 30, qualifiers: clasificanPorMesa);
+        var partida = mesaFinal
+            ? new TableMatch(mesa, MatchInfo.Standalone(30, clasificanPorMesa, true, asientos.Count))
+            : new TableMatch(mesa, handsToPlay: 30, qualifiers: clasificanPorMesa);
         partida.PlayAll();
 
         var yo = partida.GetStandings().First(s => s.Name == "FI");

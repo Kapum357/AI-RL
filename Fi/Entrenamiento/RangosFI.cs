@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 
 /// <summary>
-/// Rangos con sentido para los 182 parametros de FI y reparacion del orden de la tabla preflop.
+/// Rangos con sentido para los 182 parametros de FI y reparacion del orden de la tabla preflop (antes Rangos.cs; misma logica).
 /// Layout (ver Agents/FI.cs): 0..168 preflop 13x13 | 169..181 umbrales tacticos (FI ya no tiene red neuronal).
 /// Indice preflop: pareja r*13+r, suited lo*13+hi, offsuit hi*13+lo (r = 0 para el 2, 12 para el As).
 /// </summary>
-public sealed class Rangos
+public sealed class RangosFI : IRangosAgente
 {
-    public const int N = 182;
+    public const int Total = 182;
     public const int OffsetEscalares = 169;
     public const double DeltaPreflop = 0.10;
     public const double MargenTresBetSobreCall = 0.02;
@@ -31,18 +31,22 @@ public sealed class Rangos
         ("Implied odds turn",             0.00, 0.08), // 181
     };
 
-    public readonly double[] Min = new double[N];
-    public readonly double[] Max = new double[N];
-    public readonly double[] Baseline;
+    public string Agente => "FI";
+    public int N => Total;
+    public double[] Min { get; } = new double[Total];
+    public double[] Max { get; } = new double[Total];
+    public double[] Baseline { get; }
+    /// <summary>Aristas de orden preflop + la restriccion 3-bet >= call + margen.</summary>
+    public int Invariantes => _orden.Count + 1;
 
     // Aristas de orden preflop (a <= b) que el baseline cumple; solo se exigen esas.
     private readonly List<(int A, int B)> _orden = new List<(int A, int B)>();
     public int AristasOrden => _orden.Count;
 
-    public Rangos(double[] baseline)
+    public RangosFI(double[] baseline)
     {
-        if (baseline == null || baseline.Length != N)
-            throw new ArgumentException($"El baseline debe tener {N} valores.");
+        if (baseline == null || baseline.Length != Total)
+            throw new ArgumentException($"El baseline debe tener {Total} valores.");
         Baseline = (double[])baseline.Clone();
 
         for (int i = 0; i < OffsetEscalares; i++)
@@ -88,8 +92,8 @@ public sealed class Rangos
     /// <summary>Recorta a la caja, fuerza 3-bet >= call + margen y repara el orden preflop. Devuelve un vector nuevo.</summary>
     public double[] Reparar(double[] theta)
     {
-        var x = new double[N];
-        for (int i = 0; i < N; i++)
+        var x = new double[Total];
+        for (int i = 0; i < Total; i++)
         {
             double v = double.IsNaN(theta[i]) ? Baseline[i] : theta[i];
             x[i] = Clamp(v, Min[i], Max[i]);
@@ -126,21 +130,23 @@ public sealed class Rangos
     public List<string> Validar(double[] theta, double tolerancia = 1e-9)
     {
         var errores = new List<string>();
-        if (theta == null || theta.Length != N) { errores.Add($"Longitud distinta de {N}."); return errores; }
-        for (int i = 0; i < N; i++)
+        if (theta == null || theta.Length != Total) { errores.Add($"Longitud distinta de {Total}."); return errores; }
+        for (int i = 0; i < Total; i++)
         {
             if (double.IsNaN(theta[i]) || double.IsInfinity(theta[i])) errores.Add($"[{i}] no es finito");
             else if (theta[i] < Min[i] - tolerancia || theta[i] > Max[i] + tolerancia)
-                errores.Add($"[{i}]={theta[i]:F4} fuera de [{Min[i]:F4}, {Max[i]:F4}] ({Nombre(i)})");
+                errores.Add($"[{i}]={theta[i]:F4} fuera de [{Min[i]:F4}, {Max[i]:F4}] ({NombreParametro(i)})");
         }
         foreach (var (a, b) in _orden)
-            if (theta[a] > theta[b] + 1e-6) errores.Add($"Orden preflop roto: {Nombre(a)}={theta[a]:F4} > {Nombre(b)}={theta[b]:F4}");
+            if (theta[a] > theta[b] + 1e-6) errores.Add($"Orden preflop roto: {NombreParametro(a)}={theta[a]:F4} > {NombreParametro(b)}={theta[b]:F4}");
         if (theta[OffsetEscalares + 2] + 1e-6 < theta[OffsetEscalares + 4] + MargenTresBetSobreCall)
             errores.Add("Umbral 3-bet menor que umbral de call + margen");
         return errores;
     }
 
-    public static string Nombre(int i)
+    public string Nombre(int i) => NombreParametro(i);
+
+    public static string NombreParametro(int i)
     {
         if (i < OffsetEscalares)
         {
