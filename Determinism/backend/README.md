@@ -2,11 +2,12 @@
 
 Python API that exposes `POST /api/solve`.
 
-The API uses uniform-cost search (UCS) to produce a minimum-cost plan. The
-search uses a canonical state, battery dominance, and restricted `DROP`
-successors so the real scenario remains solvable without changing its rules.
-Do not «fix» `scenario.json` (capacity, battery, rooms) to make UCS finish:
-formulate `Applicable` instead. See `project/design.md`.
+The API plans with anytime A* (`src/solver.py`): canonical state, Pareto dominance
+over (cost, battery) and unrestricted `DROP` of live items. It keeps improving the
+plan until it is proven optimal or `PATIENCE_SECONDS` pass without improvement;
+`message` says which one happened.
+Do not «fix» `scenario.json` (capacity, battery, rooms) to
+make the search finish. See the root `README.md`.
 
 ## Run
 
@@ -20,5 +21,5 @@ py -m uvicorn src.main:app --reload --port 8000
 
 ```bash
 cd project/backend
-py -m pytest tests/main_test.py
+py -m pytest tests/test_solver.py -v
 ```

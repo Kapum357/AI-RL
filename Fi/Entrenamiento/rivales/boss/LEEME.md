@@ -27,11 +27,4 @@ Archimago comparte los tipos del laboratorio (`lib/AgentsPoker.Core.dll`, v0.4.0
 
 Entrenar sin el binario **falla con un mensaje claro** (nunca se inventa un Archimago sustituto).
 `--sin-archimago` es la única degradación permitida y es explícita: quita de entrenamiento, validación y certificación
-todos los lineups con Archimago, y el informe lo declara.
-
-## Comprobaciones
-
-```
-dotnet run -c Release --project Entrenamiento -- --probar-archimago    # carga, errores del motor, latencia y throughput
-dotnet run -c Release --project Entrenamiento -- --verificar           # incluye carga e instanciación de Archimago
-```
+todos los lineups con Archimago.

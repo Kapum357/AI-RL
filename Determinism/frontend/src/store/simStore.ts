@@ -1,12 +1,18 @@
 import { create } from 'zustand'
+import type { EngineHudSnapshot } from '../engine/types'
 import type {
   LogEntry,
-  PayloadItem,
   PlanStep,
   Scenario,
   SolveResponse,
   WorldRuntime,
 } from '../types'
+
+const INITIAL_LOG: LogEntry = {
+  index: 0,
+  text: '[000] System initialized. Awaiting plan...',
+  level: 'info',
+}
 
 function buildRuntime(scenario: Scenario): WorldRuntime {
   const center = scenario.layout.centers[scenario.robot.start] ?? [0, 0, 0]
@@ -47,26 +53,39 @@ interface SimState {
   plan: PlanStep[]
   totalCost: number
   stepIndex: number
-  running: boolean
-  log: LogEntry[]
+  totalSteps: number
+  progress: number
+  playing: boolean
+  hasPlan: boolean
+  loading: boolean
   speed: number
-  animTarget: [number, number, number] | null
-  animWaypoints: [number, number, number][]
+  muted: boolean
+  log: LogEntry[]
+  preambleLogs: LogEntry[]
   error: string | null
+  goalCompleted: boolean
 
   loadScenario: (scenario: Scenario) => void
   reset: () => void
   setPlan: (response: SolveResponse) => void
-  setRunning: (v: boolean) => void
+  setLoading: (loading: boolean) => void
   setSpeed: (v: number) => void
+  setMuted: (muted: boolean) => void
   appendLog: (entry: Omit<LogEntry, 'index'>) => void
-  applyRuntime: (runtime: WorldRuntime) => void
-  setStepIndex: (i: number) => void
-  setAnim: (waypoints: [number, number, number][], target: [number, number, number] | null) => void
-  setRobotPosition: (pos: [number, number, number]) => void
-  setRobotYaw: (yaw: number) => void
   setError: (msg: string | null) => void
-  setPayload: (payload: PayloadItem[]) => void
+  syncFromEngine: (snapshot: EngineHudSnapshot) => void
+}
+
+function mergeLogs(preamble: LogEntry[], stepLogs: LogEntry[]): LogEntry[] {
+  const combined: LogEntry[] = []
+  let idx = 0
+  for (const entry of preamble) {
+    combined.push({ ...entry, index: idx++ })
+  }
+  for (const entry of stepLogs) {
+    combined.push({ ...entry, index: idx++ })
+  }
+  return combined
 }
 
 export const useSimStore = create<SimState>((set, get) => ({
@@ -75,80 +94,109 @@ export const useSimStore = create<SimState>((set, get) => ({
   plan: [],
   totalCost: 0,
   stepIndex: 0,
-  running: false,
-  log: [],
+  totalSteps: 0,
+  progress: 0,
+  playing: false,
+  hasPlan: false,
+  loading: false,
   speed: 1,
-  animTarget: null,
-  animWaypoints: [],
+  muted: true,
+  log: [INITIAL_LOG],
+  preambleLogs: [INITIAL_LOG],
   error: null,
+  goalCompleted: false,
 
   loadScenario: (scenario) => {
     const runtime = buildRuntime(scenario)
+    const preamble = [INITIAL_LOG]
     set({
       scenario,
       runtime,
       plan: [],
       totalCost: 0,
       stepIndex: 0,
-      running: false,
-      animTarget: null,
-      animWaypoints: [],
+      totalSteps: 0,
+      progress: 0,
+      playing: false,
+      hasPlan: false,
+      loading: false,
       error: null,
-      log: [
-        {
-          index: 0,
-          text: '[000] System initialized. Awaiting plan...',
-          level: 'info',
-        },
-      ],
+      goalCompleted: false,
+      preambleLogs: preamble,
+      log: preamble,
     })
   },
 
   reset: () => {
-    const { scenario } = get()
+    const { scenario, hasPlan } = get()
     if (!scenario) return
-    get().loadScenario(scenario)
+    if (!hasPlan) {
+      get().loadScenario(scenario)
+      return
+    }
+    const runtime = buildRuntime(scenario)
+    const preamble = get().preambleLogs
+    set({
+      runtime,
+      stepIndex: 0,
+      progress: 0,
+      playing: false,
+      error: null,
+      goalCompleted: false,
+      log: mergeLogs(preamble, []),
+    })
   },
 
   setPlan: (response) => {
     set({
       plan: response.steps,
       totalCost: response.total_cost,
+      totalSteps: response.steps.length,
       stepIndex: 0,
+      progress: 0,
+      hasPlan: response.solution_found && response.steps.length > 0,
+      goalCompleted: false,
       error: response.solution_found ? null : (response.message ?? 'FAILURE'),
     })
   },
 
-  setRunning: (v) => set({ running: v }),
-  setSpeed: (v) => set({ speed: v }),
-  setStepIndex: (i) => set({ stepIndex: i }),
-  setError: (msg) => set({ error: msg }),
-  setPayload: (payload) => {
-    const runtime = get().runtime
-    if (!runtime) return
-    set({ runtime: { ...runtime, payload } })
-  },
+  setLoading: (loading) => set({ loading }),
+  setSpeed: (speed) => set({ speed }),
+  setMuted: (muted) => set({ muted }),
+  setError: (error) => set({ error }),
 
   appendLog: (entry) => {
-    const log = get().log
-    const index = log.length
-    set({ log: [...log, { ...entry, index }] })
+    const preamble = get().preambleLogs
+    const nextPreamble = [...preamble, { ...entry, index: preamble.length }]
+    const currentLogs = get().log
+    const stepLogCount = Math.max(0, currentLogs.length - preamble.length)
+    const stepLogs = stepLogCount > 0 ? currentLogs.slice(preamble.length) : []
+    set({
+      preambleLogs: nextPreamble,
+      log: mergeLogs(nextPreamble, stepLogs),
+    })
   },
 
-  applyRuntime: (runtime) => set({ runtime }),
-
-  setAnim: (waypoints, target) => set({ animWaypoints: waypoints, animTarget: target }),
-
-  setRobotPosition: (pos) => {
-    const runtime = get().runtime
-    if (!runtime) return
-    set({ runtime: { ...runtime, robotPosition: pos } })
-  },
-
-  setRobotYaw: (yaw) => {
-    const runtime = get().runtime
-    if (!runtime) return
-    set({ runtime: { ...runtime, robotYaw: yaw } })
+  syncFromEngine: (snapshot) => {
+    const state = get()
+    const preamble =
+      snapshot.stepLogs.length > 0 && snapshot.stepLogs[0]?.text.startsWith('[000]')
+        ? []
+        : state.preambleLogs
+    set({
+      runtime: snapshot.runtime ?? state.runtime,
+      stepIndex: snapshot.stepIndex,
+      totalSteps: snapshot.totalSteps,
+      progress: snapshot.progress,
+      playing: snapshot.playing,
+      hasPlan: snapshot.hasPlan,
+      totalCost: snapshot.totalCost,
+      speed: snapshot.speed,
+      muted: snapshot.muted,
+      error: snapshot.error,
+      goalCompleted: snapshot.goalCompleted,
+      log: mergeLogs(preamble, snapshot.stepLogs),
+    })
   },
 }))
 

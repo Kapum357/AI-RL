@@ -11,3 +11,6 @@ dist/
 # Jefe Final (Archimago): binario del build oficial del torneo, NO se versiona (ver Entrenamiento/rivales/boss/LEEME.md)
 Entrenamiento/rivales/boss/*
 !Entrenamiento/rivales/boss/LEEME.md
+
+# Estado local del entrenamiento (reanudable). El resultado util queda en Agents/*.cs.
+Entrenamiento/resultados/

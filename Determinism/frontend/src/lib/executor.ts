@@ -35,10 +35,10 @@ function findCorridor(scenario: Scenario, from: string, to: string) {
   return scenario.corridors.find((c) => c.from === from && c.to === to)
 }
 
-function cloneRuntime(r: WorldRuntime): WorldRuntime {
+export function cloneRuntime(r: WorldRuntime): WorldRuntime {
   return {
     ...r,
-    payload: [...r.payload],
+    payload: r.payload.map((item) => ({ ...item })),
     doors: { ...r.doors },
     panels: { ...r.panels },
     stations: { ...r.stations },

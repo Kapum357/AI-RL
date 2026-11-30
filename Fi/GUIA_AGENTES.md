@@ -162,8 +162,7 @@ static int MiPuesto(PlayerObservation o)
 }
 ```
 Para entrenar los dos modos: `.\run.cmd match ... --final` / `.\run.cmd bench ... --final` simulan la final
-(`IsFinalTable = true`, clasifica 1) y `.\run.cmd tournament ...` da a cada mesa su ronda real. En el laboratorio:
-`.\entrenar.cmd 30 --final`.
+(`IsFinalTable = true`, clasifica 1) y `.\run.cmd tournament ...` da a cada mesa su ronda real.
 
 ### Palos clásicos vs. elementos de la Arena
 
@@ -416,7 +415,7 @@ Cada archivo `.cs` se compila por separado, así que dos compañeros pueden usar
 Si un archivo tiene varias clases agente, elige una con `--agent Archivo:Clase` (la Arena usa siempre la **primera**).
 
 ### 4.4 Laboratorio con breakpoints: `Entrenamiento/`
-Para depurar paso a paso o entrenar con tu propio código usa el proyecto `Entrenamiento/` del kit (`.\entrenar.cmd`, ver
+Para depurar paso a paso o entrenar usa el proyecto `Entrenamiento/` del kit (`.\entrenar.cmd`, ver
 [LEEME.md](LEEME.md) §5): compila todos los `.cs` de `Agents/` y usa `PokerTable` + `TableMatch` directamente.
 Para jugar muchas manos rápido usa `GameConfig.Training(seed)` (sin timeout); `GameConfig.Tournament(seed)` aplica los 1000 ms.
 

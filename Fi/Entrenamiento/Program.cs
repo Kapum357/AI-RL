@@ -1,144 +1,73 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.Json;
-using System.Threading.Tasks;
-using AgentsPoker.Core;
-using AgentsPoker.Core.Agents;
 
-// =====================================================================================================
-// LABORATORIO DE FI (AgentsPoker SDK v0.3.0)
-//   dotnet run -c Release --project Entrenamiento -- [segundos]          -> prueba rapida A/B (original del profesor)
-//   dotnet run -c Release --project Entrenamiento -- --entrenar [...]    -> entrenamiento unificado (ver Entrenador.cs)
-//       --modo solo-fi | conjunto (defecto: conjunto = --agentes FI,PokerDaemon; jackpot siempre congelado)
-//       --mesas-cert 250  --push  --reiniciar  --max-horas N (opcional; por defecto sin limite: converge FI)
-//   dotnet run -c Release --project Entrenamiento -- --verificar         -> autoprueba de rangos de FI, PokerDaemon y jackpot
-//   dotnet run -c Release --project Entrenamiento -- --prueba-humo       -> smoke test (estado, reanudacion, AUTO-PESOS, latencia)
-// Estado, logs e informes: Entrenamiento/resultados/ | rivales historicos: Entrenamiento/rivales/
-// =====================================================================================================
-
-Func<IPokerAgent> crearMiAgente = () => new FI();
-
-var rivales = new List<(string Nombre, Func<IPokerAgent> Crear)>
+// LABORATORIO DE ENTRENAMIENTO (AgentsPoker SDK v0.4.0): entrenar.cmd / entrenar.sh [opciones]; ver Opciones.
+// Estado reanudable: Entrenamiento/resultados/ | versiones viejas usadas como rivales: Entrenamiento/rivales/
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+try
 {
-    ("jackpot", () => new jackpot()),
-    ("Station", () => new CallingStationAgent()),
-    ("Raiser", () => new AlwaysRaiseAgent()),
-    ("Random", () => new RandomAgent()),
-};
-
-Console.OutputEncoding = System.Text.Encoding.UTF8;
-
-if (OpcionesEntrenamiento.EsEntrenamiento(args))
-    return Entrenador.Ejecutar(args);
-
-// Prueba rapida: [segundos] (defecto 30) y --final (SDK v0.4.0: la fase B simula la mesa final, solo gana el 1.o).
-bool mesaFinal = args.Any(a => a.Equals("--final", StringComparison.OrdinalIgnoreCase));
-string argSegundos = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
-double segundos = argSegundos != null ? double.Parse(argSegundos, CultureInfo.InvariantCulture) : 30;
-Console.WriteLine($"AgentsPoker.Core v{typeof(IPokerAgent).Assembly.GetName().Version.ToString(3)} | Agente: FI | {segundos} s por fase{(mesaFinal ? " | MESA FINAL" : "")}");
-
-// -----------------------------------------------------------------------------------------------------
-// FASE A: LARGO PLAZO — bb/100 en modo Training (sin timeout = maxima velocidad)
-// -----------------------------------------------------------------------------------------------------
+    new Entrenador(Opciones.Leer(args)).Ejecutar();
+    return 0;
+}
+catch (Exception ex) when (ex is ArgumentException || ex is InvalidDataException || ex is ArchimagoNoDisponibleException)
 {
-    var cfg = GameConfig.Training(seed: 1);
-    var mesa = new PokerTable(cfg);
-    var yo = new Cronometro(crearMiAgente());
-    mesa.Seat(yo, "FI");
-    foreach (var r in rivales) mesa.Seat(r.Crear(), r.Nombre);
-
-    long manos = 0;
-    double sumaBb = 0, sumaBb2 = 0;
-    int errores = 0;
-    var reloj = Stopwatch.StartNew();
-    while (reloj.Elapsed.TotalSeconds < segundos)
-    {
-        for (int s = 0; s < mesa.SeatCount; s++)
-            if (mesa.GetStack(s) == 0) mesa.SetStack(s, cfg.StartingStack);
-        var res = mesa.PlayHand();
-        double bb = res.Net[0] / (double)cfg.BigBlind;
-        sumaBb += bb;
-        sumaBb2 += bb * bb;
-        manos++;
-        foreach (var e in res.Errors)
-            if (e.Seat == 0 && errores++ < 10) Console.WriteLine("  ERROR " + e);
-    }
-    double media = sumaBb / manos;
-    double margen = 1.96 * Math.Sqrt(Math.Max(0, sumaBb2 / manos - media * media) / manos);
-    Console.WriteLine($"\nA) Largo plazo: {manos:N0} manos ({manos / reloj.Elapsed.TotalSeconds:N0} manos/s)");
-    Console.WriteLine($"   Resultado: {media * 100:+0.0;-0.0} ± {margen * 100:0.0} bb/100");
-    Console.WriteLine($"   Decision: {yo.TotalMs / Math.Max(1, yo.Decisiones):F2} ms prom, {yo.MaxMs:F1} ms max   Errores: {errores}");
-    if (yo.MaxMs > 300) Console.WriteLine("   ¡Cuidado! La Arena (Unity/Mono) es mas lenta que .NET en tu PC: apunta a < 300 ms max aqui.");
+    Console.Error.WriteLine(ex.Message);
+    return 2;
 }
 
-// -----------------------------------------------------------------------------------------------------
-// FASE B: FORMATO TORNEO — Mesas de 30 manos, stack 10 000, Top 3 clasifica, asientos rotados al azar
-// -----------------------------------------------------------------------------------------------------
+/// <summary>Opciones de la linea de comandos.</summary>
+public sealed class Opciones
 {
-    var rng = new Random(7);
-    int mesas = 0, clasifica = 0, gana = 0;
-    long rankSuma = 0, stackSuma = 0;
-    int clasificanPorMesa = mesaFinal ? MatchInfo.FinalTableQualifyingSpots : Math.Min(3, rivales.Count);
-    var reloj = Stopwatch.StartNew();
-    while (reloj.Elapsed.TotalSeconds < segundos)
+    public string Modo = "solo-fi";                     // --modo solo-fi | conjunto (FI + PokerDaemon)
+    public bool Reiniciar, SinArchimago;                // --reiniciar (empieza de cero)  --sin-archimago (degradacion explicita)
+    public double MaxHoras = double.PositiveInfinity;   // --max-horas: techo opcional; al llegar certifica lo mejor
+    public int MaxCiclos = int.MaxValue;                // --max-ciclos: pausa reanudable
+    public double MinutosCiclo = 20.0;                  // --minutos-ciclo
+    public int MesasValIni = 150, MesasValMax = 600;    // --mesas-val (Fast Screen)  --mesas-val-max (confirmacion)
+    public int MesasCert = 250;                         // --mesas-cert
+    public int? GensPorCiclo, MesasPorCandidato;        // --gens-ciclo  --mesas-candidato (por defecto, segun la maquina)
+    public int Hilos;                                   // --hilos (0 = todos)
+    public string DirResultados, DirAgents, DirManaged; // --resultados  --agents-dir  --dir-managed (carpeta de Archimago)
+
+    public static Opciones Leer(string[] args)
     {
-        var asientos = new List<(string Nombre, Func<IPokerAgent> Crear)> { ("FI", crearMiAgente) };
-        asientos.AddRange(rivales);
-        asientos = asientos.OrderBy(_ => rng.Next()).ToList();
-
-        var mesa = new PokerTable(GameConfig.Training(seed: rng.Next()));
-        foreach (var a in asientos) mesa.Seat(a.Crear(), a.Nombre);
-        var partida = mesaFinal
-            ? new TableMatch(mesa, MatchInfo.Standalone(30, clasificanPorMesa, true, asientos.Count))
-            : new TableMatch(mesa, handsToPlay: 30, qualifiers: clasificanPorMesa);
-        partida.PlayAll();
-
-        var yo = partida.GetStandings().First(s => s.Name == "FI");
-        mesas++;
-        if (yo.Qualifies) clasifica++;
-        if (yo.Rank == 1) gana++;
-        rankSuma += yo.Rank;
-        stackSuma += yo.Stack;
-    }
-    double p = clasifica / (double)mesas;
-    Console.WriteLine($"\nB) Formato torneo: {mesas:N0} mesas de 30 manos, {1 + rivales.Count} jugadores, top {clasificanPorMesa} clasifica");
-    Console.WriteLine($"   Clasif% {100 * p:F1} ± {100 * 1.96 * Math.Sqrt(p * (1 - p) / mesas):F1}   Gana% {100.0 * gana / mesas:F1}" +
-                      $"   Puesto prom {rankSuma / (double)mesas:F2}   Stack prom {stackSuma / mesas:N0}");
-}
-
-Console.WriteLine("\nSiguiente paso, con el timeout real del torneo (1000 ms):  .\\run.cmd bench --agent FI --builtin Heuristic*5 --matches 200");
-return 0;
-
-/// <summary>Mide el tiempo de cada decision y reenvia OnHandEnd a FI.</summary>
-sealed class Cronometro : IPokerAgent, IHandObserver
-{
-    private readonly IPokerAgent _agente;
-    public double MaxMs, TotalMs;
-    public long Decisiones;
-
-    public Cronometro(IPokerAgent agente) { _agente = agente; }
-    public void Initialize(string agentName) => _agente.Initialize(agentName);
-
-    public ActionType GetAction(PlayerObservation o)
-    {
-        var sw = Stopwatch.StartNew();
-        try { return _agente.GetAction(o); }
-        finally
+        var op = new Opciones();
+        for (int i = 0; i < args.Length; i++)
         {
-            double ms = sw.Elapsed.TotalMilliseconds;
-            TotalMs += ms;
-            Decisiones++;
-            if (ms > MaxMs) MaxMs = ms;
+            string Valor() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} necesita un valor.");
+            switch (args[i].ToLowerInvariant())
+            {
+                case "--entrenar": break; // compatibilidad: entrenar es lo unico que hace el laboratorio
+                case "--modo": op.Modo = Valor().ToLowerInvariant(); break;
+                case "--reiniciar": op.Reiniciar = true; break;
+                case "--sin-archimago": op.SinArchimago = true; break;
+                case "--max-horas": op.MaxHoras = Numero(Valor()); break;
+                case "--max-ciclos": op.MaxCiclos = Entero(Valor()); break;
+                case "--minutos-ciclo": op.MinutosCiclo = Numero(Valor()); break;
+                case "--mesas-val": op.MesasValIni = Entero(Valor()); break;
+                case "--mesas-val-max": op.MesasValMax = Entero(Valor()); break;
+                case "--mesas-cert": op.MesasCert = Entero(Valor()); break;
+                case "--gens-ciclo": op.GensPorCiclo = Entero(Valor()); break;
+                case "--mesas-candidato": op.MesasPorCandidato = Entero(Valor()); break;
+                case "--hilos": op.Hilos = Entero(Valor()); break;
+                case "--resultados": op.DirResultados = Valor(); break;
+                case "--agents-dir": op.DirAgents = Valor(); break;
+                case "--dir-managed": op.DirManaged = Valor(); break;
+                default: throw new ArgumentException($"Opcion desconocida: {args[i]}");
+            }
         }
+        if (op.Modo != "solo-fi" && op.Modo != "conjunto") throw new ArgumentException("--modo debe ser solo-fi o conjunto.");
+        if (op.MesasValIni < 2 || op.MesasValMax < op.MesasValIni) throw new ArgumentException("--mesas-val debe ser >= 2 y <= --mesas-val-max.");
+        return op;
     }
 
-    public void OnHandEnd(HandSummary s)
-    {
-        if (_agente is IHandObserver h) h.OnHandEnd(s);
-    }
+    private static double Numero(string t) =>
+        double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v > 0 && double.IsFinite(v)
+            ? v : throw new ArgumentException($"Se esperaba un numero > 0 (recibido '{t}').");
+
+    private static int Entero(string t) =>
+        int.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v > 0
+            ? v : throw new ArgumentException($"Se esperaba un entero > 0 (recibido '{t}').");
 }

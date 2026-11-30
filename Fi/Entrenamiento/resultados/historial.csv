@@ -1,9 +1,0 @@
-﻿Agente,Ciclo,Minutos,FitnessEntreno,PasoMedio,PasoMax,MesasPorLineup,DiffVsCampeon,ZVsCampeon,DiffVsBaseline,ZVsBaseline,Promovido,Estado
-FI,1,32.5,0.7659,0.1174,0.1229,150,-1.78,-1.53,-1.78,-1.53,no,"MESETA (1/4)"
-FI,2,75.9,0.6645,0.1009,0.1070,150,-1.33,-1.00,-1.33,-1.00,no,"MESETA (2/4)"
-FI,3,120.5,0.6397,0.0906,0.0962,150,-2.67,-1.86,-2.67,-1.86,no,"MESETA (3/4)"
-FI,4,166.3,0.6973,0.0820,0.0893,150,-1.33,-0.98,-1.33,-0.98,no,"MESETA (4/4)"
-PokerDaemon,1,40.1,0.6627,0.0949,0.1417,150,-3.78,-1.98,-3.78,-1.98,no,"MESETA (1/4)"
-PokerDaemon,2,83.7,0.6863,0.0726,0.1120,150,1.11,0.61,1.11,0.61,no,"MESETA (2/4)"
-PokerDaemon,3,128.4,0.6771,0.0516,0.0873,150,1.11,0.58,1.11,0.58,no,"MESETA (3/4)"
-PokerDaemon,4,174.0,0.6432,0.0373,0.0561,150,1.78,0.90,1.78,0.90,no,"MESETA (4/4)"

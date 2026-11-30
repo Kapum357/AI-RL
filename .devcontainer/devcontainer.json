@@ -1,9 +1,0 @@
-{
-  "name": "FI - entrenamiento v2",
-  "image": "mcr.microsoft.com/devcontainers/dotnet:9.0",
-  "hostRequirements": { "cpus": 4 },
-  "postCreateCommand": "dotnet build Fi/Entrenamiento -c Release --nologo -v q",
-  "customizations": {
-    "vscode": { "extensions": ["ms-dotnettools.csharp"] }
-  }
-}

@@ -1,6 +1,9 @@
+import type { CSSProperties, ReactNode } from 'react'
 import type { PayloadItem } from '../types'
 import { COLOR_MAP } from '../types'
 import { useSimStore } from '../store/simStore'
+
+const EMPTY_PAYLOAD: PayloadItem[] = []
 
 function PanelShell({
   title,
@@ -8,7 +11,7 @@ function PanelShell({
   className = '',
 }: {
   title: string
-  children: React.ReactNode
+  children: ReactNode
   className?: string
 }) {
   return (
@@ -22,7 +25,7 @@ function PanelShell({
 export function LeftPanel() {
   const battery = useSimStore((s) => s.runtime?.battery ?? 0)
   const batteryMax = useSimStore((s) => s.scenario?.robot.battery_max ?? 100)
-  const payload = useSimStore((s) => s.runtime?.payload ?? [])
+  const payload = useSimStore((s) => s.runtime?.payload ?? EMPTY_PAYLOAD)
   const capacity = useSimStore((s) => s.scenario?.robot.cargo_capacity ?? 3)
   const pct = Math.round((battery / batteryMax) * 100)
 
@@ -128,48 +131,159 @@ export function RightPanel() {
   )
 }
 
+export interface BottomControlsProps {
+  onExecute: () => void
+  onReset: () => void
+  onTogglePlay: () => void
+  onStepBack: () => void
+  onStepForward: () => void
+  onSeekProgress: (ratio: number) => void
+  onSpeedChange: (speed: number) => void
+  onResetCamera: () => void
+  onToggleMute: () => void
+}
+
 export function BottomControls({
   onExecute,
   onReset,
-}: {
-  onExecute: () => void
-  onReset: () => void
-}) {
-  const running = useSimStore((s) => s.running)
+  onTogglePlay,
+  onStepBack,
+  onStepForward,
+  onSeekProgress,
+  onSpeedChange,
+  onResetCamera,
+  onToggleMute,
+}: BottomControlsProps) {
+  const loading = useSimStore((s) => s.loading)
+  const playing = useSimStore((s) => s.playing)
+  const hasPlan = useSimStore((s) => s.hasPlan)
+  const stepIndex = useSimStore((s) => s.stepIndex)
+  const totalSteps = useSimStore((s) => s.totalSteps)
+  const progress = useSimStore((s) => s.progress)
   const speed = useSimStore((s) => s.speed)
-  const setSpeed = useSimStore((s) => s.setSpeed)
-  const setRunning = useSimStore((s) => s.setRunning)
+  const muted = useSimStore((s) => s.muted)
   const zone = useSimStore((s) => s.runtime?.robotZone)
   const zoneName = useSimStore(
     (s) => s.scenario?.zones.find((z) => z.id === s.runtime?.robotZone)?.name,
   )
 
+  const clampedProgress = Math.max(0, Math.min(1, progress))
+  const progressPct = (clampedProgress * 100).toFixed(2)
+  const speedPct = (((Math.max(0.25, Math.min(4, speed)) - 0.25) / (4 - 0.25)) * 100).toFixed(2)
+  const isAtEnd = hasPlan && !playing && clampedProgress >= 0.9999
+
   return (
     <footer className="hud-bottom">
-      <button className="btn btn-primary" onClick={onExecute} disabled={running}>
+      <button type="button" className="btn btn-primary" onClick={onExecute} disabled={loading}>
         ▶ EXECUTE PLAN
       </button>
-      <button
-        className="btn btn-secondary"
-        onClick={() => {
-          setRunning(false)
-          onReset()
-        }}
-      >
+
+      {hasPlan && (
+        <div className="transport-group" role="group" aria-label="Playback controls">
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onStepBack}
+            disabled={loading || (stepIndex <= 0 && clampedProgress <= 0)}
+            aria-label="Step back"
+            title="Step back"
+          >
+            ⏮
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onTogglePlay}
+            disabled={loading}
+            aria-label={playing ? 'Pause' : isAtEnd ? 'Replay' : 'Play'}
+            title={playing ? 'Pause' : isAtEnd ? 'Replay' : 'Play'}
+          >
+            {playing ? '⏸' : '▶'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-icon"
+            onClick={onStepForward}
+            disabled={loading || totalSteps === 0 || (stepIndex >= totalSteps && clampedProgress >= 0.9999)}
+            aria-label="Step forward"
+            title="Step forward"
+          >
+            ⏭
+          </button>
+          <input
+            type="range"
+            className="hud-range timeline-scrubber"
+            min={0}
+            max={1}
+            step={0.001}
+            value={clampedProgress}
+            disabled={loading || totalSteps === 0}
+            aria-label="Timeline scrubber"
+            aria-valuetext={`Step ${stepIndex} of ${totalSteps}`}
+            style={{ '--control-value': `${progressPct}%` } as CSSProperties}
+            onChange={(e) => onSeekProgress(Number(e.target.value))}
+          />
+        </div>
+      )}
+
+      <button type="button" className="btn btn-secondary" onClick={onReset} disabled={loading}>
         ↺ RESET
       </button>
+
       <label className="speed-control">
-        SPEED
+        <span>SPEED</span>
         <input
           type="range"
-          min={0.5}
-          max={3}
+          className="hud-range speed-range"
+          min={0.25}
+          max={4}
           step={0.25}
           value={speed}
-          onChange={(e) => setSpeed(Number(e.target.value))}
+          aria-label="Playback speed"
+          style={{ '--control-value': `${speedPct}%` } as CSSProperties}
+          onChange={(e) => onSpeedChange(Number(e.target.value))}
         />
-        <span>{speed.toFixed(2)}x</span>
+        <span className="speed-value">{speed.toFixed(2)}x</span>
       </label>
+
+      <button
+        type="button"
+        className="btn btn-secondary btn-icon"
+        onClick={onResetCamera}
+        aria-label="Reset camera to follow robot"
+        title="Reset camera to Follow"
+      >
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="3" />
+          <circle cx="12" cy="12" r="8" />
+          <line x1="12" y1="2" x2="12" y2="5" />
+          <line x1="12" y1="19" x2="12" y2="22" />
+          <line x1="2" y1="12" x2="5" y2="12" />
+          <line x1="19" y1="12" x2="22" y2="12" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        className={`btn btn-secondary btn-icon mute-btn ${muted ? 'is-muted' : 'is-unmuted'}`}
+        onClick={onToggleMute}
+        aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+        aria-pressed={!muted}
+        title={muted ? 'Audio muted (click to unmute)' : 'Audio unmuted (click to mute)'}
+      >
+        {muted ? '🔇' : '🔊'}
+      </button>
+
       <div className="zone-badge">
         ZONE <strong>{zone}</strong> · {zoneName}
       </div>

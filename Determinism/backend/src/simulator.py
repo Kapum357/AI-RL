@@ -1,4 +1,4 @@
-"""Mini world simulator — validates demo plan legality against scenario.json."""
+"""Mini world simulator — validates plan legality against scenario.json."""
 
 from __future__ import annotations
 

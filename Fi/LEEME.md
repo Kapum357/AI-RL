@@ -5,7 +5,7 @@ torneo en vivo. Este kit trae:
 
 - **El motor del torneo** (`lib/AgentsPoker.Core.dll`): el mismo que usa la Arena de Unity el día del evento.
 - **El banco de pruebas** (`run.cmd`): juega partidas, mesas y torneos con las reglas y el límite de tiempo reales.
-- **El laboratorio** (`entrenar.cmd`): mide y entrena tu agente con miles de manos y te deja depurarlo con breakpoints.
+- **El laboratorio** (`entrenar.cmd`): entrena los parámetros de los agentes y te deja depurarlos con breakpoints.
 - **Dos agentes de ejemplo** en `Agents/` para que empieces.
 
 **Lo que entregas al final es un solo archivo `.cs`** con tu agente.
@@ -16,7 +16,7 @@ AgentsPoker-SDK/
   GUIA_AGENTES.md     API completa, técnicas (Monte Carlo, ISMCTS, RL) y reglas de entrega
   REGLAS.md           reglas exactas del motor (all-in, botes, empates, formato del torneo)
   Agents/             TUS agentes (.cs). Trae MiAgente.cs (plantilla) y Rival.cs (ejemplo simple)
-  Entrenamiento/      laboratorio: Program.cs es tuyo, edítalo como quieras
+  Entrenamiento/      laboratorio de entrenamiento (FI y PokerDaemon)
   run.cmd / run.sh    banco de pruebas (workbench)
   entrenar.cmd / .sh  laboratorio
   lib/                el motor (DLL + documentación para IntelliSense)
@@ -71,7 +71,7 @@ Los **builtins** son rivales que trae el motor: `Fold`, `CheckFold`, `Station` (
    public sealed class NeuroBluff : IPokerAgent, IHandObserver
    ```
 3. Comprueba que compila: `.\run.cmd check Agents/NeuroBluff.cs`
-4. En `Entrenamiento/Program.cs` cambia `new MiAgente()` por `new NeuroBluff()`.
+4. Mídelo con `.\run.cmd bench --agent NeuroBluff --builtin Heuristic*5 --matches 200`.
 
 ### Lo mínimo que necesita un agente
 ```csharp
@@ -129,23 +129,14 @@ Cómo leer la tabla de estadísticas:
 ## 5. Entrénalo y depúralo: `entrenar.cmd`
 
 ```
-.\entrenar.cmd          (cada prueba corre 30 s)
-.\entrenar.cmd 300      (cada prueba corre 300 s: resultados más precisos)
-.\entrenar.cmd 30 --final   (la prueba B simula la mesa final: solo gana el 1.º)
+.\entrenar.cmd                    (entrena FI; se puede cortar y reanudar con el mismo comando)
+.\entrenar.cmd --modo conjunto    (entrena FI y PokerDaemon)
+.\entrenar.cmd --reiniciar        (empieza de cero)
 ```
-```
-A) Largo plazo: 2,241 manos (75 manos/s)
-   Resultado: +195.6 ± 60.4 bb/100
-   Decisión: 5.08 ms prom, 14.6 ms máx   Errores: 0
-
-B) Formato torneo: 68 mesas de 30 manos, 6 jugadores, top 3 clasifica
-   Clasif% 69.1 ± 11.0   Gana% 25.0   Puesto prom 2.81   Stack prom 10,926
-```
-- **A) bb/100**: ciegas grandes ganadas cada 100 manos. **B) Clasif%**: lo que cuenta en el torneo.
-- El **±** es el margen de error. Si dos versiones de tu agente difieren menos que ese margen, todavía no sabes cuál es mejor:
-  corre más tiempo. El póker tiene mucha varianza; no te fíes de una sola mesa.
-- `Entrenamiento/Program.cs` es **tu laboratorio**: cambia los rivales (añade `() => new Rival()` o agentes de compañeros),
-  prueba combinaciones de parámetros en un bucle, guarda estadísticas en archivos, entrena una red… Nada de eso se entrega.
+- Optimiza los parámetros `// <AUTO-PESOS>` y solo reescribe `Agents/<Agente>.cs` si el campeón supera la certificación final.
+- Para **medir** un agente usa el banco de pruebas: `.\run.cmd bench ...` (sección 4). El póker tiene mucha varianza; no te fíes
+  de una sola mesa.
+- Para entrenar otro agente agrega su entrada en `Entrenamiento/AgentesEntrenables.cs` y sus rangos en `Entrenamiento/Rangos.cs`.
 - **Depurar con breakpoints:** abre la carpeta del kit en VS Code (o `AgentsPoker.Sdk.sln` en Visual Studio), pon un breakpoint
   en tu agente y ejecuta el proyecto **Entrenamiento** con F5 (en Visual Studio: clic derecho → *Establecer como proyecto de
   inicio*). En modo entrenamiento el motor captura las excepciones de tu agente y las imprime como `ERROR`; para que el depurador
